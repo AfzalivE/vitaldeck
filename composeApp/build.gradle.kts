@@ -17,6 +17,12 @@ kotlin {
         }
     }
 
+    jvm("desktop") {
+        compilerOptions {
+            jvmTarget.set(JvmTarget.JVM_17)
+        }
+    }
+
     listOf(
         iosX64(),
         iosArm64(),
@@ -29,6 +35,7 @@ kotlin {
     }
 
     sourceSets {
+        val desktopMain by getting
         androidMain.dependencies {
             implementation(compose.preview)
             implementation(libs.androidx.activity.compose)
@@ -36,6 +43,9 @@ kotlin {
             implementation(libs.androidx.health.connect)
             implementation(libs.androidx.work.runtime)
             implementation(libs.kotlinx.coroutines.android)
+        }
+        desktopMain.dependencies {
+            implementation(compose.desktop.currentOs)
         }
         commonMain.dependencies {
             implementation(compose.runtime)

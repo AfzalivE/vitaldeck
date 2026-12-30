@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -135,6 +136,12 @@ fun GadgetbridgeHubContent(
             }
         }
 
+        val chipColors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = tokens.accentPrimary.copy(alpha = 0.22f),
+            selectedLabelColor = tokens.accentPrimary,
+            labelColor = tokens.textSecondary
+        )
+
         if (status.isSupportedPlatform) {
             // Export actions
             Row(
@@ -148,7 +155,7 @@ fun GadgetbridgeHubContent(
                 ) {
                     Icon(Icons.Rounded.Storage, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Export SQLite DB")
+                    Text("Export DB", maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = onTriggerZipExport,
@@ -157,7 +164,7 @@ fun GadgetbridgeHubContent(
                 ) {
                     Icon(Icons.Rounded.FolderZip, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Export ZIP")
+                    Text("Export ZIP", maxLines = 1)
                 }
             }
 
@@ -184,6 +191,7 @@ fun GadgetbridgeHubContent(
                             FilterChip(
                                 selected = status.selectedFlavor == flavor,
                                 onClick = { onSelectFlavor(flavor) },
+                                colors = chipColors,
                                 label = {
                                     Text(
                                         if (installed) "${flavor.displayName} ✓" else flavor.displayName,
@@ -233,6 +241,7 @@ fun GadgetbridgeHubContent(
                                     }
                                     onUpdateDataTypes(next)
                                 },
+                                colors = chipColors,
                                 label = { Text(type.displayName, style = MaterialTheme.typography.labelSmall) }
                             )
                         }
@@ -284,6 +293,7 @@ fun GadgetbridgeHubContent(
                                         status.autoSync.refreshHealthAfterSync
                                     )
                                 },
+                                colors = chipColors,
                                 label = { Text(label, style = MaterialTheme.typography.labelSmall) }
                             )
                         }

@@ -70,10 +70,10 @@ fun ReadinessArcGauge(
                 style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
             )
 
-            // Progress arc with subtle gradient
+            // Progress arc with smooth linear gradient (avoids 0-degree sweep seam)
             drawArc(
-                brush = Brush.sweepGradient(
-                    colors = listOf(secondaryColor, accentColor, accentColor)
+                brush = Brush.linearGradient(
+                    colors = listOf(secondaryColor, accentColor)
                 ),
                 startAngle = 150f,
                 sweepAngle = 240f * progress,

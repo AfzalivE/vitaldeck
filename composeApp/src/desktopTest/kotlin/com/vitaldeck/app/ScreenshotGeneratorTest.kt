@@ -1,0 +1,226 @@
+package com.vitaldeck.app
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import com.vitaldeck.app.data.PresetLayouts
+import com.vitaldeck.app.data.SampleHealthDataProvider
+import com.vitaldeck.app.domain.HealthInsightsEngine
+import com.vitaldeck.app.domain.model.AutoSyncConfig
+import com.vitaldeck.app.domain.model.GadgetbridgeDataType
+import com.vitaldeck.app.domain.model.GadgetbridgeDevice
+import com.vitaldeck.app.domain.model.GadgetbridgeFlavor
+import com.vitaldeck.app.domain.model.GadgetbridgeStatus
+import com.vitaldeck.app.domain.model.HealthPermissionState
+import com.vitaldeck.app.domain.model.HealthPlatform
+import com.vitaldeck.app.domain.model.SyncLogEntry
+import com.vitaldeck.app.domain.model.ThemeMode
+import com.vitaldeck.app.domain.model.VisualPreset
+import com.vitaldeck.app.state.VitalDeckUiState
+import com.vitaldeck.app.ui.components.GadgetbridgeHubContent
+import com.vitaldeck.app.ui.screens.DashboardScreen
+import com.vitaldeck.app.ui.theme.LocalVitalDeckTokens
+import com.vitaldeck.app.ui.theme.VitalDeckTheme
+import kotlinx.datetime.Clock
+import org.jetbrains.skia.EncodedImageFormat
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertTrue
+
+class ScreenshotGeneratorTest {
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    private fun renderPng(
+        outputFile: File,
+        width: Int = 1080,
+        height: Int = 2280,
+        density: Float = 2.75f,
+        content: @Composable () -> Unit
+    ) {
+        val scene = ImageComposeScene(
+            width = width,
+            height = height,
+            density = Density(density),
+            content = content
+        )
+        try {
+            val image = scene.render()
+            val data = image.encodeToData(EncodedImageFormat.PNG)
+                ?: error("Failed to encode PNG for ${outputFile.name}")
+            outputFile.parentFile?.mkdirs()
+            outputFile.writeBytes(data.bytes)
+        } finally {
+            scene.close()
+        }
+        assertTrue(outputFile.exists() && outputFile.length() > 10_000L, "Screenshot too small: ${outputFile.name}")
+    }
+
+    @Test
+    fun renderAllShowcaseScreenshots() {
+        val outDir = File(System.getProperty("screenshot.outDir") ?: "../docs/screenshots")
+        val now = Clock.System.now().toEpochMilliseconds()
+
+        val liveSnapshot = SampleHealthDataProvider.createDemoSnapshot(HealthPlatform.ANDROID_HEALTH_CONNECT)
+            .copy(isDemoData = false, dateLabel = "Wed, Dec 30")
+        val insights = HealthInsightsEngine.compute(liveSnapshot)
+
+        val gbStatus = GadgetbridgeStatus(
+            isSupportedPlatform = true,
+            installedFlavors = listOf(GadgetbridgeFlavor.MAINLINE, GadgetbridgeFlavor.NIGHTLY),
+            selectedFlavor = GadgetbridgeFlavor.MAINLINE,
+            isSyncing = false,
+            lastSyncEpochMillis = now - 180_000L,
+            lastSyncMessage = "Activity sync finished — Health Connect metrics refreshed",
+            devices = listOf(
+                GadgetbridgeDevice(
+                    id = "d1",
+                    name = "Garmin Forerunner 265",
+                    macAddress = "E4:5F:01:8B:9C:12",
+                    deviceTypeLabel = "Garmin Watch",
+                    isConnected = true,
+                    lastSyncedEpochMillis = now - 180_000L
+                ),
+                GadgetbridgeDevice(
+                    id = "d2",
+                    name = "Amazfit Helio Ring",
+                    macAddress = "A8:12:4D:77:0F:31",
+                    deviceTypeLabel = "Smart Ring",
+                    isConnected = true,
+                    lastSyncedEpochMillis = now - 900_000L
+                )
+            ),
+            selectedDataTypes = GadgetbridgeDataType.defaultSet,
+            autoSync = AutoSyncConfig(enabled = true, intervalMinutes = 60, refreshHealthAfterSync = true),
+            logs = listOf(
+                SyncLogEntry(now - 180_000L, "ACTIVITY_SYNC_FINISH", "Wearable sync completed", true),
+                SyncLogEntry(now - 195_000L, "ACTIVITY_SYNC", "pkg=nodomain.freeyourgadget.gadgetbridge mask=0x000002E3", true),
+                SyncLogEntry(now - 3_600_000L, "BLUETOOTH_CONNECTED", "E4:5F:01:8B:9C:12", true)
+            )
+        )
+
+        // 1. Garmin Performance (Dark)
+        val garminCfg = PresetLayouts.forPreset(VisualPreset.GARMIN_PERFORMANCE, ThemeMode.DARK)
+        renderPng(File(outDir, "01_garmin_performance_dark.png")) {
+            VitalDeckTheme(garminCfg.visualPreset, garminCfg.themeMode, garminCfg.compactSpacing) {
+                DashboardScreen(
+                    uiState = VitalDeckUiState(
+                        config = garminCfg,
+                        snapshot = liveSnapshot,
+                        insights = insights,
+                        permissionState = HealthPermissionState.GRANTED
+                    ),
+                    gadgetbridgeStatus = gbStatus,
+                    onSelectTab = {}, onToggleEditMode = {}, onRefreshHealth = {},
+                    onQuickSyncGadgetbridge = {}, onTriggerGadgetbridgeExport = {},
+                    onOpenGadgetbridgeHub = {}, onOpenTabManager = {}, onOpenWidgetCatalog = {},
+                    onOpenSettings = {}, onQuickSwitchPreset = {}, onMoveWidget = { _, _, _ -> },
+                    onCycleWidgetSize = { _, _ -> }, onRemoveWidget = { _, _ -> },
+                    onConnectHealth = {}, onDismissBanner = {}
+                )
+            }
+        }
+
+        // 2. Apple Health Clean (Light)
+        val appleCfg = PresetLayouts.forPreset(VisualPreset.APPLE_HEALTH_CLEAN, ThemeMode.LIGHT)
+        renderPng(File(outDir, "02_apple_health_clean_light.png")) {
+            VitalDeckTheme(appleCfg.visualPreset, appleCfg.themeMode, appleCfg.compactSpacing) {
+                DashboardScreen(
+                    uiState = VitalDeckUiState(
+                        config = appleCfg,
+                        snapshot = liveSnapshot.copy(sourcePlatform = HealthPlatform.IOS_HEALTHKIT),
+                        insights = insights,
+                        permissionState = HealthPermissionState.GRANTED
+                    ),
+                    gadgetbridgeStatus = gbStatus,
+                    onSelectTab = {}, onToggleEditMode = {}, onRefreshHealth = {},
+                    onQuickSyncGadgetbridge = {}, onTriggerGadgetbridgeExport = {},
+                    onOpenGadgetbridgeHub = {}, onOpenTabManager = {}, onOpenWidgetCatalog = {},
+                    onOpenSettings = {}, onQuickSwitchPreset = {}, onMoveWidget = { _, _, _ -> },
+                    onCycleWidgetSize = { _, _ -> }, onRemoveWidget = { _, _ -> },
+                    onConnectHealth = {}, onDismissBanner = {}
+                )
+            }
+        }
+
+        // 3. Google Health Focus (Dark)
+        val googleCfg = PresetLayouts.forPreset(VisualPreset.GOOGLE_HEALTH_FOCUS, ThemeMode.DARK)
+        renderPng(File(outDir, "03_google_health_focus_dark.png")) {
+            VitalDeckTheme(googleCfg.visualPreset, googleCfg.themeMode, googleCfg.compactSpacing) {
+                DashboardScreen(
+                    uiState = VitalDeckUiState(
+                        config = googleCfg,
+                        snapshot = liveSnapshot,
+                        insights = insights,
+                        permissionState = HealthPermissionState.GRANTED
+                    ),
+                    gadgetbridgeStatus = gbStatus,
+                    onSelectTab = {}, onToggleEditMode = {}, onRefreshHealth = {},
+                    onQuickSyncGadgetbridge = {}, onTriggerGadgetbridgeExport = {},
+                    onOpenGadgetbridgeHub = {}, onOpenTabManager = {}, onOpenWidgetCatalog = {},
+                    onOpenSettings = {}, onQuickSwitchPreset = {}, onMoveWidget = { _, _, _ -> },
+                    onCycleWidgetSize = { _, _ -> }, onRemoveWidget = { _, _ -> },
+                    onConnectHealth = {}, onDismissBanner = {}
+                )
+            }
+        }
+
+        // 4. Custom Layout Edit Mode
+        renderPng(File(outDir, "04_custom_layout_edit_mode.png")) {
+            VitalDeckTheme(garminCfg.visualPreset, garminCfg.themeMode, garminCfg.compactSpacing) {
+                DashboardScreen(
+                    uiState = VitalDeckUiState(
+                        config = garminCfg,
+                        snapshot = liveSnapshot,
+                        insights = insights,
+                        permissionState = HealthPermissionState.GRANTED,
+                        isEditMode = true
+                    ),
+                    gadgetbridgeStatus = gbStatus,
+                    onSelectTab = {}, onToggleEditMode = {}, onRefreshHealth = {},
+                    onQuickSyncGadgetbridge = {}, onTriggerGadgetbridgeExport = {},
+                    onOpenGadgetbridgeHub = {}, onOpenTabManager = {}, onOpenWidgetCatalog = {},
+                    onOpenSettings = {}, onQuickSwitchPreset = {}, onMoveWidget = { _, _, _ -> },
+                    onCycleWidgetSize = { _, _ -> }, onRemoveWidget = { _, _ -> },
+                    onConnectHealth = {}, onDismissBanner = {}
+                )
+            }
+        }
+
+        // 5. Gadgetbridge Sync Hub
+        renderPng(File(outDir, "05_gadgetbridge_sync_hub.png")) {
+            VitalDeckTheme(garminCfg.visualPreset, garminCfg.themeMode, garminCfg.compactSpacing) {
+                val tokens = LocalVitalDeckTokens.current
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(tokens.canvasBackground)
+                        .padding(top = 24.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                        color = tokens.cardBackground,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        GadgetbridgeHubContent(
+                            status = gbStatus,
+                            onClose = {}, onRefreshFlavors = {}, onSelectFlavor = {},
+                            onUpdateDataTypes = {}, onAddDevice = {}, onRemoveDevice = {},
+                            onTriggerSync = {}, onTriggerConnect = {}, onTriggerDisconnect = {},
+                            onTriggerDbExport = {}, onTriggerZipExport = {},
+                            onConfigureAutoSync = { _, _, _ -> }, onOpenGadgetbridge = {}
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

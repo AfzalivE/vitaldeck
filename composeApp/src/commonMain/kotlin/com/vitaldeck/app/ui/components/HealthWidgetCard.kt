@@ -413,25 +413,40 @@ private fun BodyBatteryWidgetContent(
     insights: DerivedInsights
 ) {
     val tokens = LocalVitalDeckTokens.current
+    val isNarrow = size == WidgetSize.COMPACT || size == WidgetSize.HALF
     WidgetHeader(
         title = "Body Battery",
         icon = Icons.Rounded.BatteryChargingFull,
         tint = tokens.bodyBatteryColor,
-        trailingBadge = "Peak ${insights.bodyBatteryPeak}"
+        trailingBadge = if (isNarrow) null else "Peak ${insights.bodyBatteryPeak}"
     )
     Spacer(Modifier.height(10.dp))
-    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            text = "${insights.bodyBatteryCurrent}",
-            style = MaterialTheme.typography.headlineMedium,
-            color = tokens.textPrimary
-        )
-        Text(
-            text = "/ 100",
-            style = MaterialTheme.typography.bodySmall,
-            color = tokens.textMuted,
-            modifier = Modifier.padding(bottom = 3.dp)
-        )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Bottom
+    ) {
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = "${insights.bodyBatteryCurrent}",
+                style = MaterialTheme.typography.headlineMedium,
+                color = tokens.textPrimary
+            )
+            Text(
+                text = "/ 100",
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.textMuted,
+                modifier = Modifier.padding(bottom = 3.dp)
+            )
+        }
+        if (isNarrow) {
+            Text(
+                text = "Peak ${insights.bodyBatteryPeak}",
+                style = MaterialTheme.typography.labelSmall,
+                color = tokens.bodyBatteryColor,
+                modifier = Modifier.padding(bottom = 4.dp)
+            )
+        }
     }
     Spacer(Modifier.height(8.dp))
     MetricProgressBar(
@@ -442,8 +457,8 @@ private fun BodyBatteryWidgetContent(
     if (size != WidgetSize.COMPACT) {
         Spacer(Modifier.height(8.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Charged +${insights.bodyBatteryPeak - 35}", style = MaterialTheme.typography.labelSmall, color = tokens.readinessColor)
-            Text("Drained -${insights.bodyBatteryDrain}", style = MaterialTheme.typography.labelSmall, color = tokens.stressMedColor)
+            Text("+${insights.bodyBatteryPeak - 35} chg", style = MaterialTheme.typography.labelSmall, color = tokens.readinessColor)
+            Text("-${insights.bodyBatteryDrain} drn", style = MaterialTheme.typography.labelSmall, color = tokens.stressMedColor)
         }
     }
 }

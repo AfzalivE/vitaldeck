@@ -127,52 +127,58 @@ fun DashboardScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "VitalDeck",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = tokens.textPrimary,
+                    maxLines = 1
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "VitalDeck",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = tokens.textPrimary
-                    )
                     SourceBadgePill(
                         label = if (uiState.snapshot.isDemoData) "Demo" else uiState.snapshot.sourcePlatform.displayName,
                         isLive = !uiState.snapshot.isDemoData,
                         onClick = onOpenSettings
                     )
+                    Text(
+                        text = uiState.snapshot.dateLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                Text(
-                    text = "${uiState.snapshot.dateLabel} • ${uiState.config.visualPreset.displayName}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = tokens.textMuted
-                )
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                IconButton(onClick = onOpenGadgetbridgeHub) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+                IconButton(onClick = onOpenGadgetbridgeHub, modifier = Modifier.size(40.dp)) {
                     Icon(
                         imageVector = if (gadgetbridgeStatus.isSyncing) Icons.Rounded.Sync else Icons.Rounded.Watch,
                         contentDescription = "Gadgetbridge Sync",
                         tint = tokens.accentPrimary
                     )
                 }
-                IconButton(onClick = onRefreshHealth) {
+                IconButton(onClick = onRefreshHealth, modifier = Modifier.size(40.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
                         contentDescription = "Refresh telemetry",
                         tint = tokens.textSecondary
                     )
                 }
-                IconButton(onClick = onToggleEditMode) {
+                IconButton(onClick = onToggleEditMode, modifier = Modifier.size(40.dp)) {
                     Icon(
                         imageVector = if (uiState.isEditMode) Icons.Rounded.Check else Icons.Rounded.DashboardCustomize,
                         contentDescription = "Customize layout",
                         tint = if (uiState.isEditMode) tokens.readinessColor else tokens.textSecondary
                     )
                 }
-                IconButton(onClick = onOpenSettings) {
+                IconButton(onClick = onOpenSettings, modifier = Modifier.size(40.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Tune,
                         contentDescription = "Appearance & Sources",
@@ -533,7 +539,9 @@ private fun SourceBadgePill(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = badgeColor,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
