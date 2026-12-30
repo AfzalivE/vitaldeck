@@ -23,6 +23,7 @@ import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.Vo2MaxRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.records.metadata.DataOrigin
+import androidx.health.connect.client.request.AggregateGroupByDurationRequest
 import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
@@ -956,28 +957,34 @@ class AndroidHealthConnectDataSource(
                     }
                 }
                 HistoryRange.DAY -> coroutineScope {
-                    // Fetch the authoritative deduplicated whole-day total in parallel with 3-hour breakdown buckets
-                    // so the Day TOTAL always matches the Dashboard Steps tile 1:1.
+                    // Single batched aggregateGroupByDuration IPC (all 8 x 3h slices at once) + whole-day deduplicated total.
                     val wholeDayDef = async {
                         safeAggregateLongWithSource(client, StepsRecord.COUNT_TOTAL, overallFilter)
                     }
-                    val bucketEntries = buckets.map { b ->
-                        async {
-                            val (count, src) = safeAggregateLongWithSource(
-                                client,
-                                StepsRecord.COUNT_TOTAL,
-                                TimeRangeFilter.between(b.start, b.end)
-                            )
-                            val v = count.toDouble()
-                            HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", "", src)
-                        }
-                    }.awaitAll()
+                    val groupedDef = async {
+                        runCatching {
+                            client.aggregateGroupByDuration(
+                                AggregateGroupByDurationRequest(
+                                    metrics = setOf(StepsRecord.COUNT_TOTAL),
+                                    timeRangeFilter = overallFilter,
+                                    timeRangeSlicer = Duration.ofHours(3)
+                                )
+                            ).associateBy { it.startTime }
+                        }.getOrDefault(emptyMap())
+                    }
+                    val grouped = groupedDef.await()
                     val (dayTotal, daySrc) = wholeDayDef.await()
                     if (dayTotal > 0L) {
                         authoritativeTotal = dayTotal.toDouble()
                     }
                     authoritativeSources = daySrc
-                    bucketEntries
+                    buckets.map { b ->
+                        val res = grouped[b.start]?.result
+                        val count = res?.get(StepsRecord.COUNT_TOTAL) ?: 0L
+                        val src = res?.dataOrigins?.let { resolveOriginsLabel(it) }
+                        val v = count.toDouble()
+                        HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", "", src)
+                    }
                 }
             }
 
@@ -1014,22 +1021,29 @@ class AndroidHealthConnectDataSource(
                             overallFilter
                         )
                     }
-                    val bucketEntries = buckets.map { b ->
-                        async {
-                            val (kcal, src) = safeAggregateEnergyWithSource(
-                                client,
-                                ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL,
-                                TimeRangeFilter.between(b.start, b.end)
-                            )
-                            HistoryEntry(b.label, b.detail, kcal, if (kcal > 0) meta.formatValue(kcal) else "--", "Active energy", src)
-                        }
-                    }.awaitAll()
+                    val groupedDef = async {
+                        runCatching {
+                            client.aggregateGroupByDuration(
+                                AggregateGroupByDurationRequest(
+                                    metrics = setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL),
+                                    timeRangeFilter = overallFilter,
+                                    timeRangeSlicer = Duration.ofHours(3)
+                                )
+                            ).associateBy { it.startTime }
+                        }.getOrDefault(emptyMap())
+                    }
+                    val grouped = groupedDef.await()
                     val (dayKcal, daySrc) = wholeDayDef.await()
                     if (dayKcal > 0.0) {
                         authoritativeTotal = dayKcal
                     }
                     authoritativeSources = daySrc
-                    bucketEntries
+                    buckets.map { b ->
+                        val res = grouped[b.start]?.result
+                        val kcal = res?.get(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL)?.inKilocalories ?: 0.0
+                        val src = res?.dataOrigins?.let { resolveOriginsLabel(it) }
+                        HistoryEntry(b.label, b.detail, kcal, if (kcal > 0) meta.formatValue(kcal) else "--", "Active energy", src)
+                    }
                 }
             }
 
@@ -1195,18 +1209,18 @@ class AndroidHealthConnectDataSource(
 
             WidgetType.CARDIO_LOAD -> coroutineScope {
                 val workoutsDef = async { safeReadRecords(client, ExerciseSessionRecord::class.java, overallFilter) }
-                val dayBucketStepsDef = async {
+                val dayGroupedStepsDef = async {
                     if (range == HistoryRange.DAY) {
-                        buckets.map { b ->
-                            async {
-                                safeAggregateLongWithSource(
-                                    client,
-                                    StepsRecord.COUNT_TOTAL,
-                                    TimeRangeFilter.between(b.start, b.end)
+                        runCatching {
+                            client.aggregateGroupByDuration(
+                                AggregateGroupByDurationRequest(
+                                    metrics = setOf(StepsRecord.COUNT_TOTAL),
+                                    timeRangeFilter = overallFilter,
+                                    timeRangeSlicer = Duration.ofHours(3)
                                 )
-                            }
-                        }.awaitAll()
-                    } else emptyList()
+                            ).associateBy { it.startTime }
+                        }.getOrDefault(emptyMap())
+                    } else emptyMap()
                 }
                 val dailyStepsDef = async {
                     if (range == HistoryRange.WEEK || range == HistoryRange.MONTH) {
@@ -1219,15 +1233,17 @@ class AndroidHealthConnectDataSource(
                     } else emptyMap()
                 }
                 val workouts = workoutsDef.await()
-                val dayBucketSteps = dayBucketStepsDef.await()
+                val dayGroupedSteps = dayGroupedStepsDef.await()
                 val dailySteps = dailyStepsDef.await()
                 val monthlySteps = monthlyStepsDef.await()
 
-                buckets.mapIndexed { idx, b ->
+                buckets.map { b ->
                     val inBucket = workouts.filter { !it.startTime.isBefore(b.start) && it.startTime.isBefore(b.end) }
                     val workoutMins = inBucket.sumOf { (Duration.between(it.startTime, it.endTime).seconds / 60.0).roundToInt() }
                     val stepPair = when {
-                        range == HistoryRange.DAY -> dayBucketSteps.getOrNull(idx)
+                        range == HistoryRange.DAY -> dayGroupedSteps[b.start]?.result?.let { res ->
+                            Pair(res[StepsRecord.COUNT_TOTAL] ?: 0L, resolveOriginsLabel(res.dataOrigins))
+                        }
                         b.localDate != null -> dailySteps[b.localDate]
                         b.yearMonth != null -> monthlySteps[b.yearMonth]
                         else -> null

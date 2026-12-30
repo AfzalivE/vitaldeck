@@ -75,8 +75,8 @@ android {
         applicationId = "com.vitaldeck.app"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 6
-        versionName = "1.1.1-alpha"
+        versionCode = 7
+        versionName = "1.1.2-alpha"
     }
 
     packaging {

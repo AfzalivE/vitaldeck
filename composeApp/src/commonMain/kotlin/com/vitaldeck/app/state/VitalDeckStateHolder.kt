@@ -256,6 +256,7 @@ class VitalDeckStateHolder(
     }
 
     fun setDemoModeEnabled(enabled: Boolean) {
+        historyCache.clear()
         updateConfig { it.copy(demoModeEnabled = enabled, hasCompletedOnboarding = true) }
         _uiState.update { it.copy(onboardingOpenedFromSettings = false) }
         refreshHealthData(showStatusBanner = true)
@@ -269,9 +270,14 @@ class VitalDeckStateHolder(
         healthDataSource.openPlatformHealthSettings()
     }
 
-    fun refreshHealthData(showStatusBanner: Boolean = true) {
+    fun refreshHealthData(
+        showStatusBanner: Boolean = true,
+        showProgressBar: Boolean = showStatusBanner
+    ) {
         scope.launch {
-            _uiState.update { it.copy(isRefreshing = true) }
+            if (showProgressBar) {
+                _uiState.update { it.copy(isRefreshing = true) }
+            }
             refreshCounter++
             val perm = healthDataSource.getPermissionState()
 
@@ -364,25 +370,29 @@ class VitalDeckStateHolder(
 
     // ---- Metric Detail & Multi-Period History (Day / Week / Month / 6M / Year) ----
 
+    private val historyCache = mutableMapOf<Triple<WidgetType, HistoryRange, Int>, MetricHistoryData>()
+
     fun openMetricDetail(metric: WidgetType) {
         val defaultRange = HistoryRange.DAY
+        val state = _uiState.value
+        val cachedOrSeed = historyCache[Triple(metric, defaultRange, 0)]
+            ?: buildInstantTodaySeed(metric, state.snapshot, state.insights)
         _uiState.update {
             it.copy(
                 selectedMetric = metric,
                 historyRange = defaultRange,
                 historyOffset = 0,
-                historyData = null,
-                isHistoryLoading = true
+                historyData = cachedOrSeed,
+                isHistoryLoading = cachedOrSeed == null
             )
         }
-        val state = _uiState.value
         val now = Clock.System.now().toEpochMilliseconds()
         if (!state.config.demoModeEnabled &&
             (now - state.snapshot.lastUpdatedEpochMillis) > 10_000L
         ) {
-            refreshHealthData(showStatusBanner = false)
+            refreshHealthData(showStatusBanner = false, showProgressBar = false)
         }
-        loadMetricHistory(metric, defaultRange, 0)
+        loadMetricHistory(metric, defaultRange, 0, showSpinner = cachedOrSeed == null)
     }
 
     fun closeMetricDetail() {
@@ -398,26 +408,80 @@ class VitalDeckStateHolder(
 
     fun selectHistoryRange(range: HistoryRange) {
         val metric = _uiState.value.selectedMetric ?: return
-        _uiState.update { it.copy(historyRange = range, historyOffset = 0, isHistoryLoading = true) }
-        loadMetricHistory(metric, range, 0)
+        val cached = historyCache[Triple(metric, range, 0)]
+        _uiState.update {
+            it.copy(
+                historyRange = range,
+                historyOffset = 0,
+                historyData = cached ?: it.historyData,
+                isHistoryLoading = cached == null
+            )
+        }
+        loadMetricHistory(metric, range, 0, showSpinner = cached == null)
     }
 
     fun stepHistoryPeriod(delta: Int) {
         val metric = _uiState.value.selectedMetric ?: return
         val newOffset = (_uiState.value.historyOffset + delta).coerceAtMost(0)
         if (newOffset == _uiState.value.historyOffset) return
-        _uiState.update { it.copy(historyOffset = newOffset, isHistoryLoading = true) }
-        loadMetricHistory(metric, _uiState.value.historyRange, newOffset)
+        val range = _uiState.value.historyRange
+        val cached = historyCache[Triple(metric, range, newOffset)]
+        _uiState.update {
+            it.copy(
+                historyOffset = newOffset,
+                historyData = cached ?: it.historyData,
+                isHistoryLoading = cached == null
+            )
+        }
+        loadMetricHistory(metric, range, newOffset, showSpinner = cached == null)
     }
 
     fun jumpToCurrentHistoryPeriod() {
         val metric = _uiState.value.selectedMetric ?: return
-        _uiState.update { it.copy(historyOffset = 0, isHistoryLoading = true) }
-        loadMetricHistory(metric, _uiState.value.historyRange, 0)
+        val range = _uiState.value.historyRange
+        val cached = historyCache[Triple(metric, range, 0)]
+        _uiState.update {
+            it.copy(
+                historyOffset = 0,
+                historyData = cached ?: it.historyData,
+                isHistoryLoading = cached == null
+            )
+        }
+        loadMetricHistory(metric, range, 0, showSpinner = cached == null)
     }
 
-    private fun loadMetricHistory(metric: WidgetType, range: HistoryRange, offset: Int) {
+    private fun buildInstantTodaySeed(
+        metric: WidgetType,
+        snapshot: DailyHealthSnapshot,
+        insights: DerivedInsights
+    ): MetricHistoryData? {
+        if (!snapshot.hasAnyTelemetry()) return null
+        val base = com.vitaldeck.app.data.MetricHistoryHelper.build(
+            metric = metric,
+            range = HistoryRange.DAY,
+            periodOffset = 0,
+            periodTitle = snapshot.dateLabel,
+            buckets = emptyList()
+        )
+        return reconcileTodayHistoryWithSnapshot(
+            metric = metric,
+            history = base,
+            snapshot = snapshot,
+            insights = insights,
+            isDemoMode = snapshot.isDemoData
+        ).takeIf { it.hasData }
+    }
+
+    private fun loadMetricHistory(
+        metric: WidgetType,
+        range: HistoryRange,
+        offset: Int,
+        showSpinner: Boolean = true
+    ) {
         historyJob?.cancel()
+        if (showSpinner) {
+            _uiState.update { it.copy(isHistoryLoading = true) }
+        }
         historyJob = scope.launch {
             val isDemo = _uiState.value.config.demoModeEnabled
             val data = if (isDemo) {
@@ -494,11 +558,15 @@ class VitalDeckStateHolder(
                         data
                     }
 
+                    if (reconciledHistory != null) {
+                        historyCache[Triple(metric, range, offset)] = reconciledHistory
+                    }
+
                     current.copy(
                         snapshot = syncedSnapshot,
                         insights = updatedInsights,
                         patternReport = updatedReport,
-                        historyData = reconciledHistory,
+                        historyData = reconciledHistory ?: current.historyData,
                         isHistoryLoading = false
                     )
                 } else {
