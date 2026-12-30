@@ -54,7 +54,7 @@ val LocalVitalDeckTokens = staticCompositionLocalOf<VitalDeckTokens> {
 }
 
 private fun garminTokens(isDark: Boolean, compact: Boolean): VitalDeckTokens {
-    val spacing = if (compact) 10.dp else 14.dp
+    val spacing = if (compact) 10.dp else 12.dp
     return if (isDark) {
         VitalDeckTokens(
             preset = VisualPreset.GARMIN_PERFORMANCE,
@@ -64,7 +64,7 @@ private fun garminTokens(isDark: Boolean, compact: Boolean): VitalDeckTokens {
             cardElevated = Color(0xFF1B2532),
             cardBorder = Color(0xFF263446),
             cardBorderWidth = 1.dp,
-            cardCornerRadius = 16.dp,
+            cardCornerRadius = 14.dp,
             gridSpacing = spacing,
             accentPrimary = Color(0xFF00D1FF),
             accentSecondary = Color(0xFF10E589),
@@ -94,7 +94,7 @@ private fun garminTokens(isDark: Boolean, compact: Boolean): VitalDeckTokens {
             cardElevated = Color(0xFFF5F8FC),
             cardBorder = Color(0xFFD8E1EC),
             cardBorderWidth = 1.dp,
-            cardCornerRadius = 16.dp,
+            cardCornerRadius = 14.dp,
             gridSpacing = spacing,
             accentPrimary = Color(0xFF0077B6),
             accentSecondary = Color(0xFF00A86B),
@@ -119,7 +119,7 @@ private fun garminTokens(isDark: Boolean, compact: Boolean): VitalDeckTokens {
 }
 
 private fun appleTokens(isDark: Boolean, compact: Boolean): VitalDeckTokens {
-    val spacing = if (compact) 10.dp else 14.dp
+    val spacing = if (compact) 10.dp else 12.dp
     return if (isDark) {
         VitalDeckTokens(
             preset = VisualPreset.APPLE_HEALTH_CLEAN,
@@ -129,7 +129,7 @@ private fun appleTokens(isDark: Boolean, compact: Boolean): VitalDeckTokens {
             cardElevated = Color(0xFF2C2C2E),
             cardBorder = Color(0xFF2F2F33),
             cardBorderWidth = 0.5.dp,
-            cardCornerRadius = 22.dp,
+            cardCornerRadius = 18.dp,
             gridSpacing = spacing,
             accentPrimary = Color(0xFFFF375F),
             accentSecondary = Color(0xFF30D158),
@@ -156,10 +156,10 @@ private fun appleTokens(isDark: Boolean, compact: Boolean): VitalDeckTokens {
             isDark = false,
             canvasBackground = Color(0xFFF2F2F7),
             cardBackground = Color(0xFFFFFFFF),
-            cardElevated = Color(0xFFF9F9FB),
+            cardElevated = Color(0xFFF2F2F7),
             cardBorder = Color(0xFFE5E5EA),
-            cardBorderWidth = 0.5.dp,
-            cardCornerRadius = 22.dp,
+            cardBorderWidth = 0.dp,
+            cardCornerRadius = 18.dp,
             gridSpacing = spacing,
             accentPrimary = Color(0xFFFF2D55),
             accentSecondary = Color(0xFF34C759),
@@ -184,30 +184,30 @@ private fun appleTokens(isDark: Boolean, compact: Boolean): VitalDeckTokens {
 }
 
 private fun googleTokens(isDark: Boolean, compact: Boolean): VitalDeckTokens {
-    val spacing = if (compact) 10.dp else 14.dp
+    val spacing = if (compact) 12.dp else 14.dp
     return if (isDark) {
         VitalDeckTokens(
             preset = VisualPreset.GOOGLE_HEALTH_FOCUS,
             isDark = true,
-            canvasBackground = Color(0xFF101413),
-            cardBackground = Color(0xFF1A2220),
-            cardElevated = Color(0xFF232E2B),
-            cardBorder = Color(0xFF2B3A36),
-            cardBorderWidth = 0.8.dp,
-            cardCornerRadius = 26.dp,
+            canvasBackground = Color(0xFF0E1513),
+            cardBackground = Color(0xFF192421),
+            cardElevated = Color(0xFF23322E),
+            cardBorder = Color(0xFF2C3E39),
+            cardBorderWidth = 0.dp,
+            cardCornerRadius = 28.dp,
             gridSpacing = spacing,
-            accentPrimary = Color(0xFF5CE1BE),
+            accentPrimary = Color(0xFF64E5C3),
             accentSecondary = Color(0xFF9ECBFF),
             heartColor = Color(0xFFFF8A80),
             sleepColor = Color(0xFFB39DDB),
-            stepsColor = Color(0xFF5CE1BE),
+            stepsColor = Color(0xFF64E5C3),
             moveRingColor = Color(0xFFFF8A65),
-            exerciseRingColor = Color(0xFF5CE1BE),
+            exerciseRingColor = Color(0xFF64E5C3),
             stepsRingColor = Color(0xFF81D4FA),
             stressLowColor = Color(0xFF80CBC4),
             stressMedColor = Color(0xFFFFCC80),
             stressHighColor = Color(0xFFEF9A9A),
-            readinessColor = Color(0xFF5CE1BE),
+            readinessColor = Color(0xFF64E5C3),
             bodyBatteryColor = Color(0xFF80DEEA),
             spo2Color = Color(0xFF80D8FF),
             cardioLoadColor = Color(0xFFFFB74D),
@@ -219,12 +219,12 @@ private fun googleTokens(isDark: Boolean, compact: Boolean): VitalDeckTokens {
         VitalDeckTokens(
             preset = VisualPreset.GOOGLE_HEALTH_FOCUS,
             isDark = false,
-            canvasBackground = Color(0xFFF4F8F6),
+            canvasBackground = Color(0xFFEEF5F2),
             cardBackground = Color(0xFFFFFFFF),
-            cardElevated = Color(0xFFEBF3F0),
-            cardBorder = Color(0xFFD7E6E0),
-            cardBorderWidth = 0.8.dp,
-            cardCornerRadius = 26.dp,
+            cardElevated = Color(0xFFE2EFEA),
+            cardBorder = Color(0xFFD2E4DD),
+            cardBorderWidth = 0.dp,
+            cardCornerRadius = 28.dp,
             gridSpacing = spacing,
             accentPrimary = Color(0xFF006B58),
             accentSecondary = Color(0xFF1A73E8),

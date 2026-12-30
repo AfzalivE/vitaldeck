@@ -31,12 +31,12 @@ object PresetLayouts {
                         icon = TabIcon.DASHBOARD,
                         widgets = listOf(
                             DashboardWidget("w_readiness", WidgetType.READINESS_GAUGE, WidgetSize.HERO),
-                            DashboardWidget("w_ai_coach", WidgetType.AI_COACH_BRIEF, WidgetSize.WIDE),
                             DashboardWidget("w_body_battery", WidgetType.BODY_BATTERY, WidgetSize.HALF),
                             DashboardWidget("w_stress", WidgetType.STRESS_LEVEL, WidgetSize.HALF),
-                            DashboardWidget("w_hr", WidgetType.HEART_RATE, WidgetSize.WIDE),
+                            DashboardWidget("w_ai_coach", WidgetType.AI_COACH_BRIEF, WidgetSize.WIDE),
                             DashboardWidget("w_steps", WidgetType.STEPS_CARD, WidgetSize.HALF),
                             DashboardWidget("w_hrv", WidgetType.HRV_STATUS, WidgetSize.HALF),
+                            DashboardWidget("w_hr", WidgetType.HEART_RATE, WidgetSize.WIDE),
                             DashboardWidget("w_gb", WidgetType.GADGETBRIDGE_SYNC, WidgetSize.WIDE)
                         )
                     ),
@@ -78,11 +78,11 @@ object PresetLayouts {
                         icon = TabIcon.HEART,
                         widgets = listOf(
                             DashboardWidget("w_rings", WidgetType.ACTIVITY_RINGS, WidgetSize.HERO),
-                            DashboardWidget("w_ai_coach", WidgetType.AI_COACH_BRIEF, WidgetSize.WIDE),
                             DashboardWidget("w_hr", WidgetType.HEART_RATE, WidgetSize.WIDE),
+                            DashboardWidget("w_ai_coach", WidgetType.AI_COACH_BRIEF, WidgetSize.WIDE),
                             DashboardWidget("w_sleep", WidgetType.SLEEP_STAGES, WidgetSize.WIDE),
-                            DashboardWidget("w_steps", WidgetType.STEPS_CARD, WidgetSize.HALF),
-                            DashboardWidget("w_spo2", WidgetType.SPO2_RESPIRATION, WidgetSize.HALF),
+                            DashboardWidget("w_steps", WidgetType.STEPS_CARD, WidgetSize.WIDE),
+                            DashboardWidget("w_spo2", WidgetType.SPO2_RESPIRATION, WidgetSize.WIDE),
                             DashboardWidget("w_workouts", WidgetType.RECENT_WORKOUTS, WidgetSize.WIDE)
                         )
                     ),
@@ -91,10 +91,10 @@ object PresetLayouts {
                         title = "Vitals",
                         icon = TabIcon.TRENDS,
                         widgets = listOf(
-                            DashboardWidget("w_hrv", WidgetType.HRV_STATUS, WidgetSize.HALF),
-                            DashboardWidget("w_body", WidgetType.BODY_COMPOSITION, WidgetSize.HALF),
+                            DashboardWidget("w_hrv", WidgetType.HRV_STATUS, WidgetSize.WIDE),
                             DashboardWidget("w_readiness", WidgetType.READINESS_GAUGE, WidgetSize.WIDE),
-                            DashboardWidget("w_stress", WidgetType.STRESS_LEVEL, WidgetSize.WIDE)
+                            DashboardWidget("w_stress", WidgetType.STRESS_LEVEL, WidgetSize.WIDE),
+                            DashboardWidget("w_body", WidgetType.BODY_COMPOSITION, WidgetSize.WIDE)
                         )
                     ),
                     DashboardTab(
@@ -103,8 +103,8 @@ object PresetLayouts {
                         icon = TabIcon.WATCH,
                         widgets = listOf(
                             DashboardWidget("w_gb", WidgetType.GADGETBRIDGE_SYNC, WidgetSize.HERO),
-                            DashboardWidget("w_bb", WidgetType.BODY_BATTERY, WidgetSize.HALF),
-                            DashboardWidget("w_cardio", WidgetType.CARDIO_LOAD, WidgetSize.HALF)
+                            DashboardWidget("w_bb", WidgetType.BODY_BATTERY, WidgetSize.WIDE),
+                            DashboardWidget("w_cardio", WidgetType.CARDIO_LOAD, WidgetSize.WIDE)
                         )
                     )
                 )
@@ -121,12 +121,12 @@ object PresetLayouts {
                         title = "Today",
                         icon = TabIcon.BOLT,
                         widgets = listOf(
-                            DashboardWidget("w_readiness", WidgetType.READINESS_GAUGE, WidgetSize.HERO),
+                            DashboardWidget("w_cardio", WidgetType.CARDIO_LOAD, WidgetSize.HERO),
                             DashboardWidget("w_ai_coach", WidgetType.AI_COACH_BRIEF, WidgetSize.WIDE),
-                            DashboardWidget("w_cardio", WidgetType.CARDIO_LOAD, WidgetSize.WIDE),
                             DashboardWidget("w_steps", WidgetType.STEPS_CARD, WidgetSize.HALF),
                             DashboardWidget("w_body_battery", WidgetType.BODY_BATTERY, WidgetSize.HALF),
                             DashboardWidget("w_sleep", WidgetType.SLEEP_STAGES, WidgetSize.WIDE),
+                            DashboardWidget("w_readiness", WidgetType.READINESS_GAUGE, WidgetSize.WIDE),
                             DashboardWidget("w_gb", WidgetType.GADGETBRIDGE_SYNC, WidgetSize.WIDE)
                         )
                     ),
@@ -142,7 +142,7 @@ object PresetLayouts {
                     ),
                     DashboardTab(
                         id = "tab_you",
-                        title = "Vitals",
+                        title = "You",
                         icon = TabIcon.STAR,
                         widgets = listOf(
                             DashboardWidget("w_hrv", WidgetType.HRV_STATUS, WidgetSize.HALF),

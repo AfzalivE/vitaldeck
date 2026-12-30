@@ -2,17 +2,17 @@
 
 **VitalDeck** is a privacy-first, **Kotlin Multiplatform (Compose Multiplatform)** health dashboard that unifies **Android Health Connect**, **Apple HealthKit**, and **Gadgetbridge** wearable synchronization behind a deeply customizable multi-tab interface inspired by **Garmin Connect**, **Apple Health**, and **Google Health**.
 
-> **Download Android APK (2.8 MB, R8-optimized):** [VitalDeck-v1.1.3-alpha.apk](https://github.com/AfzalivE/vitaldeck/raw/main/releases/VitalDeck-v1.1.3-alpha.apk) (`minSdk 26` / Android 8.0+)
+> **Download Android APK (2.8 MB, R8-optimized):** [VitalDeck-v1.2.0-alpha.apk](https://github.com/AfzalivE/vitaldeck/raw/main/releases/VitalDeck-v1.2.0-alpha.apk) (`minSdk 26` / Android 8.0+)
 
 ## Screenshots
 
-| AI Coach Brief (Gemini Nano 4 Fast) | AI Coach Chat & Memory | Garmin Performance (Dark) |
+| Garmin Performance (Athletic Grid) | Apple Health Clean (iOS Summary) | Google Health Focus (M3 Expressive) |
 | :---: | :---: | :---: |
-| ![AI Coach Brief](docs/screenshots/08_ai_coach_brief.png) | ![AI Coach Chat](docs/screenshots/09_ai_coach_chat.png) | ![Garmin Performance](docs/screenshots/01_garmin_performance_dark.png) |
+| ![Garmin Performance](docs/screenshots/01_garmin_performance_dark.png) | ![Apple Health Clean](docs/screenshots/02_apple_health_clean_light.png) | ![Google Health Focus](docs/screenshots/03_google_health_focus_dark.png) |
 
-| Apple Health Clean (Light) | Google Health Focus (Dark) | Metric Detail (Day / Week / Month / Year) |
+| AI Coach Brief (Gemini Nano 4 Fast) | AI Coach Chat & Memory | Metric Detail (Day / Week / Month / Year) |
 | :---: | :---: | :---: |
-| ![Apple Health Clean](docs/screenshots/02_apple_health_clean_light.png) | ![Google Health Focus](docs/screenshots/03_google_health_focus_dark.png) | ![Metric Detail History](docs/screenshots/07_metric_detail_history.png) |
+| ![AI Coach Brief](docs/screenshots/08_ai_coach_brief.png) | ![AI Coach Chat](docs/screenshots/09_ai_coach_chat.png) | ![Metric Detail History](docs/screenshots/07_metric_detail_history.png) |
 
 | Onboarding (Health Connect) | Wearable Sync Hub | Custom Layout Edit Mode |
 | :---: | :---: | :---: |
@@ -24,22 +24,22 @@
 
 - **On-Device AI Coach (Android AICore — Gemini Nano 4 Fast / Gemma 4 E2B)**
   - Integrates the official **ML Kit GenAI Prompt API 1.0.0** (`com.google.mlkit:genai-prompt:1.0.0`) targeting `ModelReleaseStage.PREVIEW` + `ModelPreference.FAST` (cascading safely to `STABLE` + `FAST`, default AICore Gemini Nano, and a pure KMP local cross-metric pattern engine on unsupported devices/iOS/Desktop).
-  - **Non-Obvious Cross-Metric Synthesis**: Detects Hidden Autonomic Strain (sleep vs HRV decoupling), Parasympathetic Supercompensation, REM Cycle Truncation, Slow-Wave Deficits, Acute-to-Chronic Workload Ratio (ACWR) spikes/sweet spots, Evening Sympathetic Spillover, and Cardio-Respiratory Drift — generating a concrete **"How to Take Today"** protocol.
+  - **Non-Obvious Cross-Metric Synthesis**: Detects Hidden Autonomic Strain (sleep vs HRV decoupling), Parasympathetic Supercompensation, REM Cycle Truncation, Slow-Wave Deficits, Acute-to-Chronic Workload Ratio (ACWR) spikes/sweet spots, Evening Sympathetic Spillover, and Cardio-Respiratory Drift — generating a concrete **"How to Take Today"** protocol plus a live **"How's the Day Going So Far?"** intraday check-in.
   - **Interactive Feedback & Persistent Coach Memory**: Multi-turn streaming chat that automatically captures soreness, schedule constraints, and goals (`Today:` / `Goal:` chips), lets you pick Coaching Tone (`Balanced` / `Performance` / `Recovery-First`), and regenerates Today's Brief on demand.
 
 - **Cross-Platform Health Telemetry**
-  - **Android (Health Connect SDK 1.1.0)**: Reads steps, active & total calories, distance, heart rate curves, resting HR, HRV (RMSSD), exact-second overlap-deduplicated sleep stages, SpO2, respiratory rate, VO2 Max, weight, body fat, hydration, and workouts — with Day-default clickable history, authoritative whole-day step totals, and clean human-readable source attribution.
+  - **Android (Health Connect SDK 1.1.0)**: Reads steps, active & total calories, distance, heart rate curves, resting HR, HRV (RMSSD), exact-second overlap-deduplicated sleep stages, SpO2, respiratory rate, VO2 Max, weight, body fat, hydration, and workouts — with Day-default clickable history, 1:1 Home-to-Day parity, and clean human-readable source attribution.
   - **iOS (Apple HealthKit)**: Native Kotlin/Native `platform.HealthKit` (`HKHealthStore`) bridge querying cumulative stats, quantity samples, sleep stages (`HKCategoryValueSleepAnalysis`), and `HKWorkout` sessions.
   - **On-Device Insights Engine**: Pure KMP scoring engine computing Garmin-style **Training Readiness** & **Body Battery**, Apple-style **Activity Rings**, and Google Health-style **Cardio Load** target zones locally with zero cloud servers.
   - **Opt-In Demo Mode**: Fresh installs guide you straight into connecting Health Connect / HealthKit without fake telemetry; Demo Mode can be toggled anytime from Settings.
 
-- **Three Signature Visual Presets + Deep Customization**
-  - **Garmin Performance**: Obsidian high-contrast athletic layout with radial readiness gauges, Body Battery, and compact telemetry spacing.
-  - **Apple Health Clean**: Crisp grouped cards, vibrant concentric Move/Exercise/Steps rings, and category accent typography.
-  - **Google Health Focus**: Warm tonal surfaces with rounded cards centered on Daily Readiness and Cardio Load zones.
+- **Three Distinct Layout Architectures + Deep Customization**
+  - **Garmin Performance**: Compact athletic header, tracked `IN FOCUS` hero card with top accent bar, dense 2-column `AT A GLANCE` hairline-bordered telemetry grid, and docked bottom nav with a sharp top-edge active indicator bar.
+  - **Apple Health Clean**: Authentic iOS `34sp` large display title with uppercase date kicker, single-column full-width `Pinned` & `Highlights` inset card stack, bare colored category headers with `>` disclosure chevrons, and classic borderless iOS bottom tab bar.
+  - **Google Health Focus**: Expressive Material 3 top bar, clickable 3-stat quick-glance tonal strip (`Steps` / `Readiness` / `Sleep`), `28dp` borderless tinted `Today's Focus` hero + spacious tonal cards, and Material 3 NavigationBar with a wide `64×32dp` active pill.
   - **Full Layout Customizer**:
     - Create, rename, pick icons for, duplicate, reorder, and delete **custom user-defined dashboard tabs/pages**.
-    - Reorder widgets, cycle card sizes (**Compact**, **Half**, **Wide**, **Hero**), remove or add from 13 modular health & device widgets, and toggle Light / Dark / System theme.
+    - Reorder widgets, cycle card sizes (**Compact**, **Half**, **Wide**, **Hero**), remove or add from 14 modular health & device widgets, and toggle Light / Dark / System theme.
     - All layout changes persist locally (`SharedPreferences` on Android, `NSUserDefaults` on iOS).
 
 - **First-Class Gadgetbridge Sync Integration (Android)**

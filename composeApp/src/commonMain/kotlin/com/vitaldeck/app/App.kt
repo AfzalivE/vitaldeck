@@ -165,7 +165,7 @@ fun VitalDeckApp() {
                     onOpenTabManager = { pushSheet(ActiveSheet.TAB_MANAGER) },
                     onOpenWidgetCatalog = { pushSheet(ActiveSheet.WIDGET_CATALOG) },
                     onOpenSettings = { pushSheet(ActiveSheet.SETTINGS) },
-                    onQuickSwitchPreset = { preset -> stateHolder.applyVisualPreset(preset, replaceTabs = false) },
+                    onQuickSwitchPreset = { preset -> stateHolder.applyVisualPreset(preset, replaceTabs = true) },
                     onMoveWidget = stateHolder::moveWidget,
                     onCycleWidgetSize = stateHolder::cycleWidgetSize,
                     onRemoveWidget = stateHolder::removeWidget,

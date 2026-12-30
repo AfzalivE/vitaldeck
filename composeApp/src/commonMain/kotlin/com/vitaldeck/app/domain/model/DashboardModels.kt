@@ -9,15 +9,15 @@ enum class VisualPreset(
 ) {
     GARMIN_PERFORMANCE(
         displayName = "Garmin Performance",
-        subtitle = "Data-dense rings, high-contrast athletic telemetry"
+        subtitle = "In Focus hero, 2-col telemetry grid, sharp borders"
     ),
     APPLE_HEALTH_CLEAN(
         displayName = "Apple Health Clean",
-        subtitle = "Crisp category cards, vibrant rings, clean hierarchy"
+        subtitle = "iOS large title, full-width Pinned & Highlights stack"
     ),
     GOOGLE_HEALTH_FOCUS(
         displayName = "Google Health Focus",
-        subtitle = "Warm tonal surfaces, readiness & cardio load focus"
+        subtitle = "Quick-glance stat strip, borderless M3 tonal cards"
     )
 }
 

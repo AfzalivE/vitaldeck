@@ -24,11 +24,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewCarousel
@@ -48,50 +51,138 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.vitaldeck.app.domain.model.AiEngineStatus
+import com.vitaldeck.app.domain.model.DailyHealthSnapshot
 import com.vitaldeck.app.domain.model.DashboardTab
 import com.vitaldeck.app.domain.model.DashboardWidget
+import com.vitaldeck.app.domain.model.DerivedInsights
 import com.vitaldeck.app.domain.model.GadgetbridgeStatus
 import com.vitaldeck.app.domain.model.HealthPermissionState
 import com.vitaldeck.app.domain.model.VisualPreset
 import com.vitaldeck.app.domain.model.WidgetType
 import com.vitaldeck.app.state.VitalDeckUiState
+import com.vitaldeck.app.ui.components.FormatUtils
 import com.vitaldeck.app.ui.components.HealthWidgetCard
+import com.vitaldeck.app.ui.components.MetricProgressBar
 import com.vitaldeck.app.ui.theme.LocalVitalDeckTokens
 
-private sealed interface DashboardRow {
-    data class FullWidth(val widget: DashboardWidget, val index: Int) : DashboardRow
+private sealed interface DashboardFeedItem {
+    val key: String
+
+    data class SectionHeader(
+        override val key: String,
+        val title: String
+    ) : DashboardFeedItem
+
+    data class GoogleQuickGlance(
+        override val key: String = "google_quick_glance"
+    ) : DashboardFeedItem
+
+    data class FullWidth(
+        val widget: DashboardWidget,
+        val index: Int,
+        val isFeaturedHero: Boolean = false
+    ) : DashboardFeedItem {
+        override val key: String = widget.id
+    }
+
     data class TwoColumn(
         val left: DashboardWidget,
         val leftIndex: Int,
         val right: DashboardWidget?,
         val rightIndex: Int?
-    ) : DashboardRow
+    ) : DashboardFeedItem {
+        override val key: String = "${left.id}_${right?.id ?: "empty"}"
+    }
 }
 
-private fun packWidgetsIntoRows(widgets: List<DashboardWidget>): List<DashboardRow> {
-    val rows = mutableListOf<DashboardRow>()
+private fun packWidgetsIntoRows(
+    widgets: List<DashboardWidget>,
+    startIndex: Int = 0
+): List<DashboardFeedItem> {
+    val rows = mutableListOf<DashboardFeedItem>()
     var i = 0
     while (i < widgets.size) {
         val current = widgets[i]
         if (current.size.spanColumns >= 2) {
-            rows.add(DashboardRow.FullWidth(current, i))
+            rows.add(DashboardFeedItem.FullWidth(current, startIndex + i))
             i++
         } else {
             val next = widgets.getOrNull(i + 1)
             if (next != null && next.size.spanColumns == 1) {
-                rows.add(DashboardRow.TwoColumn(current, i, next, i + 1))
+                rows.add(DashboardFeedItem.TwoColumn(current, startIndex + i, next, startIndex + i + 1))
                 i += 2
             } else {
-                rows.add(DashboardRow.TwoColumn(current, i, null, null))
+                rows.add(DashboardFeedItem.TwoColumn(current, startIndex + i, null, null))
                 i++
             }
         }
     }
     return rows
+}
+
+private fun buildPresetFeedItems(
+    preset: VisualPreset,
+    widgets: List<DashboardWidget>,
+    isEditMode: Boolean
+): List<DashboardFeedItem> {
+    if (widgets.isEmpty()) return emptyList()
+    if (isEditMode) return packWidgetsIntoRows(widgets)
+
+    return when (preset) {
+        VisualPreset.GARMIN_PERFORMANCE -> {
+            val items = mutableListOf<DashboardFeedItem>()
+            val first = widgets.first()
+            if (first.size.spanColumns >= 2 && widgets.size > 1) {
+                items.add(DashboardFeedItem.SectionHeader("hdr_garmin_focus", "IN FOCUS"))
+                items.add(DashboardFeedItem.FullWidth(first, 0, isFeaturedHero = true))
+                items.add(DashboardFeedItem.SectionHeader("hdr_garmin_glance", "AT A GLANCE"))
+                items.addAll(packWidgetsIntoRows(widgets.drop(1), startIndex = 1))
+            } else {
+                items.add(DashboardFeedItem.SectionHeader("hdr_garmin_glance", "AT A GLANCE"))
+                items.addAll(packWidgetsIntoRows(widgets))
+            }
+            items
+        }
+
+        VisualPreset.APPLE_HEALTH_CLEAN -> {
+            // Authentic Apple Health Summary: single-column full-width Pinned + Highlights feed
+            val items = mutableListOf<DashboardFeedItem>()
+            val pinnedCount = if (widgets.size >= 3) 2 else widgets.size
+            items.add(DashboardFeedItem.SectionHeader("hdr_apple_pinned", "Pinned"))
+            widgets.take(pinnedCount).forEachIndexed { idx, widget ->
+                items.add(DashboardFeedItem.FullWidth(widget, idx, isFeaturedHero = idx == 0))
+            }
+            val remaining = widgets.drop(pinnedCount)
+            if (remaining.isNotEmpty()) {
+                items.add(DashboardFeedItem.SectionHeader("hdr_apple_highlights", "Highlights"))
+                remaining.forEachIndexed { idx, widget ->
+                    items.add(DashboardFeedItem.FullWidth(widget, pinnedCount + idx))
+                }
+            }
+            items
+        }
+
+        VisualPreset.GOOGLE_HEALTH_FOCUS -> {
+            // Expressive Material 3 / Fitbit Focus: 3-stat quick-glance tonal strip -> Today's Focus hero -> spacious M3 grid
+            val items = mutableListOf<DashboardFeedItem>()
+            items.add(DashboardFeedItem.GoogleQuickGlance())
+            val first = widgets.first()
+            items.add(DashboardFeedItem.SectionHeader("hdr_google_focus", "Today's Focus"))
+            items.add(DashboardFeedItem.FullWidth(first, 0, isFeaturedHero = true))
+            val remaining = widgets.drop(1)
+            if (remaining.isNotEmpty()) {
+                items.add(DashboardFeedItem.SectionHeader("hdr_google_metrics", "Your Metrics"))
+                items.addAll(packWidgetsIntoRows(remaining, startIndex = 1))
+            }
+            items
+        }
+    }
 }
 
 @Composable
@@ -120,9 +211,19 @@ fun DashboardScreen(
     val tokens = LocalVitalDeckTokens.current
     val activeTab = uiState.activeTab
     val visibleWidgets = activeTab.widgets.filter { it.visible }
-    val packedRows = packWidgetsIntoRows(visibleWidgets)
+    val feedItems = buildPresetFeedItems(
+        preset = tokens.preset,
+        widgets = visibleWidgets,
+        isEditMode = uiState.isEditMode
+    )
     val isHealthConnected = uiState.permissionState == HealthPermissionState.GRANTED ||
         uiState.permissionState == HealthPermissionState.PARTIAL
+    val sourceLabel = when {
+        uiState.config.demoModeEnabled -> "Demo Mode"
+        isHealthConnected -> uiState.snapshot.sourcePlatform.displayName
+        else -> "Not Connected"
+    }
+    val isLiveSource = !uiState.config.demoModeEnabled && isHealthConnected
 
     Column(
         modifier = Modifier
@@ -130,90 +231,49 @@ fun DashboardScreen(
             .background(tokens.canvasBackground)
             .statusBarsPadding()
     ) {
-        // Top Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = activeTab.title,
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = tokens.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SourceBadgePill(
-                        label = when {
-                            uiState.config.demoModeEnabled -> "Demo Mode"
-                            isHealthConnected -> uiState.snapshot.sourcePlatform.displayName
-                            else -> "Not Connected"
-                        },
-                        isLive = !uiState.config.demoModeEnabled && isHealthConnected,
-                        onClick = onOpenSettings
-                    )
-                    Text(
-                        text = uiState.snapshot.dateLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tokens.textMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+        // Preset-specific Top Header Architecture
+        when (tokens.preset) {
+            VisualPreset.GARMIN_PERFORMANCE -> GarminDashboardHeader(
+                tabTitle = activeTab.title,
+                sourceLabel = sourceLabel,
+                isLive = isLiveSource,
+                dateLabel = uiState.snapshot.dateLabel,
+                isSyncing = gadgetbridgeStatus.isSyncing,
+                isEditMode = uiState.isEditMode,
+                onOpenAiCoach = onOpenAiCoach,
+                onOpenWearableHub = onOpenGadgetbridgeHub,
+                onRefreshHealth = onRefreshHealth,
+                onToggleEditMode = onToggleEditMode,
+                onOpenSettings = onOpenSettings
+            )
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onOpenAiCoach, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = "AI Coach",
-                        tint = tokens.accentPrimary,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-                IconButton(onClick = onOpenGadgetbridgeHub, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        imageVector = if (gadgetbridgeStatus.isSyncing) Icons.Rounded.Sync else Icons.Rounded.Watch,
-                        contentDescription = "Wearable Sync",
-                        tint = tokens.textSecondary,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-                IconButton(onClick = onRefreshHealth, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Refresh telemetry",
-                        tint = tokens.textSecondary,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-                IconButton(onClick = onToggleEditMode, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        imageVector = if (uiState.isEditMode) Icons.Rounded.Check else Icons.Rounded.DashboardCustomize,
-                        contentDescription = "Customize layout",
-                        tint = if (uiState.isEditMode) tokens.readinessColor else tokens.textSecondary,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-                IconButton(onClick = onOpenSettings, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = "Appearance & Sources",
-                        tint = tokens.textSecondary,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-            }
+            VisualPreset.APPLE_HEALTH_CLEAN -> AppleDashboardHeader(
+                tabTitle = activeTab.title,
+                sourceLabel = sourceLabel,
+                isLive = isLiveSource,
+                dateLabel = uiState.snapshot.dateLabel,
+                isSyncing = gadgetbridgeStatus.isSyncing,
+                isEditMode = uiState.isEditMode,
+                onOpenAiCoach = onOpenAiCoach,
+                onOpenWearableHub = onOpenGadgetbridgeHub,
+                onRefreshHealth = onRefreshHealth,
+                onToggleEditMode = onToggleEditMode,
+                onOpenSettings = onOpenSettings
+            )
+
+            VisualPreset.GOOGLE_HEALTH_FOCUS -> GoogleDashboardHeader(
+                tabTitle = activeTab.title,
+                sourceLabel = sourceLabel,
+                isLive = isLiveSource,
+                dateLabel = uiState.snapshot.dateLabel,
+                isSyncing = gadgetbridgeStatus.isSyncing,
+                isEditMode = uiState.isEditMode,
+                onOpenAiCoach = onOpenAiCoach,
+                onOpenWearableHub = onOpenGadgetbridgeHub,
+                onRefreshHealth = onRefreshHealth,
+                onToggleEditMode = onToggleEditMode,
+                onOpenSettings = onOpenSettings
+            )
         }
 
         if (uiState.isRefreshing) {
@@ -361,7 +421,7 @@ fun DashboardScreen(
             }
         }
 
-        // Main Adaptive Dashboard Grid (takes remaining height above Bottom Navigation Bar)
+        // Main Adaptive Dashboard Feed
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
@@ -369,17 +429,17 @@ fun DashboardScreen(
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = 6.dp,
+                top = if (tokens.preset == VisualPreset.APPLE_HEALTH_CLEAN) 2.dp else 6.dp,
                 bottom = 20.dp
             ),
             verticalArrangement = Arrangement.spacedBy(tokens.gridSpacing)
         ) {
-            if (packedRows.isEmpty()) {
+            if (feedItems.isEmpty()) {
                 item {
                     Surface(
                         shape = RoundedCornerShape(tokens.cardCornerRadius),
                         color = tokens.cardBackground,
-                        border = BorderStroke(1.dp, tokens.cardBorder),
+                        border = if (tokens.cardBorderWidth > 0.dp) BorderStroke(tokens.cardBorderWidth, tokens.cardBorder) else null,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -403,18 +463,24 @@ fun DashboardScreen(
                 }
             } else {
                 items(
-                    items = packedRows,
-                    key = { row ->
-                        when (row) {
-                            is DashboardRow.FullWidth -> row.widget.id
-                            is DashboardRow.TwoColumn -> "${row.left.id}_${row.right?.id ?: "empty"}"
-                        }
-                    }
-                ) { row ->
-                    when (row) {
-                        is DashboardRow.FullWidth -> {
+                    items = feedItems,
+                    key = { it.key }
+                ) { item ->
+                    when (item) {
+                        is DashboardFeedItem.SectionHeader -> PresetSectionHeader(
+                            title = item.title,
+                            preset = tokens.preset
+                        )
+
+                        is DashboardFeedItem.GoogleQuickGlance -> GoogleQuickGlanceStrip(
+                            snapshot = uiState.snapshot,
+                            insights = uiState.insights,
+                            onMetricClick = onWidgetClick
+                        )
+
+                        is DashboardFeedItem.FullWidth -> {
                             HealthWidgetCard(
-                                widget = row.widget,
+                                widget = item.widget,
                                 snapshot = uiState.snapshot,
                                 insights = uiState.insights,
                                 gadgetbridgeStatus = gadgetbridgeStatus,
@@ -422,26 +488,27 @@ fun DashboardScreen(
                                 aiBrief = uiState.aiBrief,
                                 aiEngineStatus = aiEngineStatus,
                                 isEditMode = uiState.isEditMode,
-                                canMoveUp = row.index > 0,
-                                canMoveDown = row.index < visibleWidgets.lastIndex,
-                                onMoveUp = { onMoveWidget(activeTab.id, row.widget.id, -1) },
-                                onMoveDown = { onMoveWidget(activeTab.id, row.widget.id, 1) },
-                                onCycleSize = { onCycleWidgetSize(activeTab.id, row.widget.id) },
-                                onRemove = { onRemoveWidget(activeTab.id, row.widget.id) },
-                                onClick = { onWidgetClick(row.widget.type) },
+                                isFeaturedHero = item.isFeaturedHero,
+                                canMoveUp = item.index > 0,
+                                canMoveDown = item.index < visibleWidgets.lastIndex,
+                                onMoveUp = { onMoveWidget(activeTab.id, item.widget.id, -1) },
+                                onMoveDown = { onMoveWidget(activeTab.id, item.widget.id, 1) },
+                                onCycleSize = { onCycleWidgetSize(activeTab.id, item.widget.id) },
+                                onRemove = { onRemoveWidget(activeTab.id, item.widget.id) },
+                                onClick = { onWidgetClick(item.widget.type) },
                                 onTriggerGadgetbridgeSync = onQuickSyncGadgetbridge,
                                 onTriggerGadgetbridgeExport = onTriggerGadgetbridgeExport,
                                 onOpenGadgetbridgeSheet = onOpenGadgetbridgeHub
                             )
                         }
 
-                        is DashboardRow.TwoColumn -> {
+                        is DashboardFeedItem.TwoColumn -> {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(tokens.gridSpacing)
                             ) {
                                 HealthWidgetCard(
-                                    widget = row.left,
+                                    widget = item.left,
                                     snapshot = uiState.snapshot,
                                     insights = uiState.insights,
                                     gadgetbridgeStatus = gadgetbridgeStatus,
@@ -449,22 +516,22 @@ fun DashboardScreen(
                                     aiBrief = uiState.aiBrief,
                                     aiEngineStatus = aiEngineStatus,
                                     isEditMode = uiState.isEditMode,
-                                    canMoveUp = row.leftIndex > 0,
-                                    canMoveDown = row.leftIndex < visibleWidgets.lastIndex,
-                                    onMoveUp = { onMoveWidget(activeTab.id, row.left.id, -1) },
-                                    onMoveDown = { onMoveWidget(activeTab.id, row.left.id, 1) },
-                                    onCycleSize = { onCycleWidgetSize(activeTab.id, row.left.id) },
-                                    onRemove = { onRemoveWidget(activeTab.id, row.left.id) },
-                                    onClick = { onWidgetClick(row.left.type) },
+                                    canMoveUp = item.leftIndex > 0,
+                                    canMoveDown = item.leftIndex < visibleWidgets.lastIndex,
+                                    onMoveUp = { onMoveWidget(activeTab.id, item.left.id, -1) },
+                                    onMoveDown = { onMoveWidget(activeTab.id, item.left.id, 1) },
+                                    onCycleSize = { onCycleWidgetSize(activeTab.id, item.left.id) },
+                                    onRemove = { onRemoveWidget(activeTab.id, item.left.id) },
+                                    onClick = { onWidgetClick(item.left.type) },
                                     onTriggerGadgetbridgeSync = onQuickSyncGadgetbridge,
                                     onTriggerGadgetbridgeExport = onTriggerGadgetbridgeExport,
                                     onOpenGadgetbridgeSheet = onOpenGadgetbridgeHub,
                                     modifier = Modifier.weight(1f)
                                 )
 
-                                if (row.right != null && row.rightIndex != null) {
+                                if (item.right != null && item.rightIndex != null) {
                                     HealthWidgetCard(
-                                        widget = row.right,
+                                        widget = item.right,
                                         snapshot = uiState.snapshot,
                                         insights = uiState.insights,
                                         gadgetbridgeStatus = gadgetbridgeStatus,
@@ -472,13 +539,13 @@ fun DashboardScreen(
                                         aiBrief = uiState.aiBrief,
                                         aiEngineStatus = aiEngineStatus,
                                         isEditMode = uiState.isEditMode,
-                                        canMoveUp = row.rightIndex > 0,
-                                        canMoveDown = row.rightIndex < visibleWidgets.lastIndex,
-                                        onMoveUp = { onMoveWidget(activeTab.id, row.right.id, -1) },
-                                        onMoveDown = { onMoveWidget(activeTab.id, row.right.id, 1) },
-                                        onCycleSize = { onCycleWidgetSize(activeTab.id, row.right.id) },
-                                        onRemove = { onRemoveWidget(activeTab.id, row.right.id) },
-                                        onClick = { onWidgetClick(row.right.type) },
+                                        canMoveUp = item.rightIndex > 0,
+                                        canMoveDown = item.rightIndex < visibleWidgets.lastIndex,
+                                        onMoveUp = { onMoveWidget(activeTab.id, item.right.id, -1) },
+                                        onMoveDown = { onMoveWidget(activeTab.id, item.right.id, 1) },
+                                        onCycleSize = { onCycleWidgetSize(activeTab.id, item.right.id) },
+                                        onRemove = { onRemoveWidget(activeTab.id, item.right.id) },
+                                        onClick = { onWidgetClick(item.right.type) },
                                         onTriggerGadgetbridgeSync = onQuickSyncGadgetbridge,
                                         onTriggerGadgetbridgeExport = onTriggerGadgetbridgeExport,
                                         onOpenGadgetbridgeSheet = onOpenGadgetbridgeHub,
@@ -508,7 +575,7 @@ fun DashboardScreen(
             }
         }
 
-        // Bottom Navigation Bar for User-Defined Custom Tabs
+        // Preset-specific Bottom Navigation Bar
         VitalDeckBottomNavBar(
             tabs = uiState.config.tabs,
             activeTabId = activeTab.id,
@@ -518,6 +585,488 @@ fun DashboardScreen(
     }
 }
 
+// =========================================================================
+// 1. GARMIN PERFORMANCE HEADER — Compact athletic command bar
+// =========================================================================
+@Composable
+private fun GarminDashboardHeader(
+    tabTitle: String,
+    sourceLabel: String,
+    isLive: Boolean,
+    dateLabel: String,
+    isSyncing: Boolean,
+    isEditMode: Boolean,
+    onOpenAiCoach: () -> Unit,
+    onOpenWearableHub: () -> Unit,
+    onRefreshHealth: () -> Unit,
+    onToggleEditMode: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val tokens = LocalVitalDeckTokens.current
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = tabTitle,
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = tokens.textPrimary,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    HeaderIconAction(Icons.Rounded.AutoAwesome, "AI Coach", tokens.accentPrimary, onOpenAiCoach)
+                    HeaderIconAction(
+                        if (isSyncing) Icons.Rounded.Sync else Icons.Rounded.Watch,
+                        "Wearable Sync",
+                        tokens.textSecondary,
+                        onOpenWearableHub
+                    )
+                    HeaderIconAction(Icons.Rounded.Refresh, "Refresh telemetry", tokens.textSecondary, onRefreshHealth)
+                    HeaderIconAction(
+                        if (isEditMode) Icons.Rounded.Check else Icons.Rounded.DashboardCustomize,
+                        "Customize layout",
+                        if (isEditMode) tokens.readinessColor else tokens.textSecondary,
+                        onToggleEditMode
+                    )
+                    HeaderIconAction(Icons.Rounded.Tune, "Appearance & Sources", tokens.textSecondary, onOpenSettings)
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                SourceBadgePill(
+                    label = sourceLabel,
+                    isLive = isLive,
+                    onClick = onOpenSettings
+                )
+                Text(
+                    text = dateLabel.uppercase(),
+                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.7.sp),
+                    color = tokens.textMuted,
+                    maxLines = 1
+                )
+            }
+        }
+        HorizontalDivider(thickness = 0.8.dp, color = tokens.cardBorder.copy(alpha = 0.6f))
+    }
+}
+
+// =========================================================================
+// 2. APPLE HEALTH HEADER — Authentic iOS Large Navigation Title + Date Kicker
+// =========================================================================
+@Composable
+private fun AppleDashboardHeader(
+    tabTitle: String,
+    sourceLabel: String,
+    isLive: Boolean,
+    dateLabel: String,
+    isSyncing: Boolean,
+    isEditMode: Boolean,
+    onOpenAiCoach: () -> Unit,
+    onOpenWearableHub: () -> Unit,
+    onRefreshHealth: () -> Unit,
+    onToggleEditMode: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val tokens = LocalVitalDeckTokens.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 18.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        // Full-width uppercase iOS date + live source kicker (zero truncation)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpenSettings)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(if (isLive) tokens.readinessColor else tokens.cardioLoadColor)
+            )
+            Text(
+                text = "${dateLabel.uppercase()} • ${sourceLabel.uppercase()}",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.sp,
+                    letterSpacing = 0.8.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = tokens.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        // Signature iOS 34sp Bold Large Display Title with trailing circular icon utilities
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = tabTitle,
+                style = MaterialTheme.typography.headlineLarge.copy(
+                    fontSize = 34.sp,
+                    lineHeight = 38.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.7).sp
+                ),
+                color = tokens.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                AppleCircleIconButton(Icons.Rounded.AutoAwesome, "AI Coach", tokens.accentPrimary, onOpenAiCoach)
+                AppleCircleIconButton(
+                    if (isSyncing) Icons.Rounded.Sync else Icons.Rounded.Watch,
+                    "Wearable Sync",
+                    tokens.textSecondary,
+                    onOpenWearableHub
+                )
+                AppleCircleIconButton(Icons.Rounded.Refresh, "Refresh", tokens.textSecondary, onRefreshHealth)
+                AppleCircleIconButton(
+                    if (isEditMode) Icons.Rounded.Check else Icons.Rounded.DashboardCustomize,
+                    "Edit",
+                    if (isEditMode) tokens.readinessColor else tokens.textSecondary,
+                    onToggleEditMode
+                )
+                AppleCircleIconButton(Icons.Rounded.Tune, "Settings", tokens.textSecondary, onOpenSettings)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppleCircleIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    val tokens = LocalVitalDeckTokens.current
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = tokens.cardBackground,
+        shadowElevation = if (!tokens.isDark) 1.dp else 0.dp,
+        modifier = Modifier.size(31.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(16.dp))
+        }
+    }
+}
+
+// =========================================================================
+// 3. GOOGLE HEALTH FOCUS HEADER — Material 3 Expressive Top Bar + Quick-Glance Strip
+// =========================================================================
+@Composable
+private fun GoogleDashboardHeader(
+    tabTitle: String,
+    sourceLabel: String,
+    isLive: Boolean,
+    dateLabel: String,
+    isSyncing: Boolean,
+    isEditMode: Boolean,
+    onOpenAiCoach: () -> Unit,
+    onOpenWearableHub: () -> Unit,
+    onRefreshHealth: () -> Unit,
+    onToggleEditMode: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val tokens = LocalVitalDeckTokens.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = tabTitle,
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    fontSize = 27.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.3).sp
+                ),
+                color = tokens.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                GoogleTonalIconButton(Icons.Rounded.AutoAwesome, "AI Coach", tokens.accentPrimary, highlighted = true, onOpenAiCoach)
+                GoogleTonalIconButton(
+                    if (isSyncing) Icons.Rounded.Sync else Icons.Rounded.Watch,
+                    "Wearable Sync",
+                    tokens.textSecondary,
+                    highlighted = false,
+                    onOpenWearableHub
+                )
+                GoogleTonalIconButton(Icons.Rounded.Refresh, "Refresh", tokens.textSecondary, highlighted = false, onRefreshHealth)
+                GoogleTonalIconButton(
+                    if (isEditMode) Icons.Rounded.Check else Icons.Rounded.DashboardCustomize,
+                    "Customize",
+                    if (isEditMode) tokens.readinessColor else tokens.textSecondary,
+                    highlighted = isEditMode,
+                    onToggleEditMode
+                )
+                GoogleTonalIconButton(Icons.Rounded.Tune, "Settings", tokens.textSecondary, highlighted = false, onOpenSettings)
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = dateLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = tokens.textSecondary,
+                maxLines = 1
+            )
+            Text("•", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+            SourceBadgePill(
+                label = sourceLabel,
+                isLive = isLive,
+                onClick = onOpenSettings
+            )
+        }
+    }
+}
+
+@Composable
+private fun GoogleTonalIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color,
+    highlighted: Boolean,
+    onClick: () -> Unit
+) {
+    val tokens = LocalVitalDeckTokens.current
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = if (highlighted) tokens.accentPrimary.copy(alpha = 0.16f) else tokens.cardElevated,
+        modifier = Modifier.size(34.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun GoogleQuickGlanceStrip(
+    snapshot: DailyHealthSnapshot,
+    insights: DerivedInsights,
+    onMetricClick: (WidgetType) -> Unit
+) {
+    val tokens = LocalVitalDeckTokens.current
+    val stepProgress = (snapshot.steps.toFloat() / snapshot.stepGoal.coerceAtLeast(1)).coerceIn(0f, 1f)
+    val readinessProgress = (insights.readinessScore / 100f).coerceIn(0f, 1f)
+    val sleepProgress = (snapshot.sleepSummary.totalMinutes / 480f).coerceIn(0f, 1f)
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        GoogleGlancePill(
+            icon = Icons.AutoMirrored.Rounded.DirectionsWalk,
+            label = "Steps",
+            value = FormatUtils.formatIntWithCommas(snapshot.steps),
+            progress = stepProgress,
+            tint = tokens.stepsColor,
+            onClick = { onMetricClick(WidgetType.STEPS_CARD) },
+            modifier = Modifier.weight(1f)
+        )
+        GoogleGlancePill(
+            icon = Icons.Rounded.Speed,
+            label = "Readiness",
+            value = "${insights.readinessScore}",
+            progress = readinessProgress,
+            tint = tokens.readinessColor,
+            onClick = { onMetricClick(WidgetType.READINESS_GAUGE) },
+            modifier = Modifier.weight(1f)
+        )
+        GoogleGlancePill(
+            icon = Icons.Rounded.Bedtime,
+            label = "Sleep",
+            value = FormatUtils.formatDurationMinutes(snapshot.sleepSummary.totalMinutes),
+            progress = sleepProgress,
+            tint = tokens.sleepColor,
+            onClick = { onMetricClick(WidgetType.SLEEP_STAGES) },
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun GoogleGlancePill(
+    icon: ImageVector,
+    label: String,
+    value: String,
+    progress: Float,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tokens = LocalVitalDeckTokens.current
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(22.dp),
+        color = tokens.cardElevated,
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold),
+                color = tokens.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            MetricProgressBar(
+                progress = progress,
+                color = tint,
+                height = 5.dp
+            )
+        }
+    }
+}
+
+@Composable
+private fun PresetSectionHeader(
+    title: String,
+    preset: VisualPreset
+) {
+    val tokens = LocalVitalDeckTokens.current
+    when (preset) {
+        VisualPreset.GARMIN_PERFORMANCE -> {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, bottom = 0.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = title.uppercase(),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = 11.sp,
+                        letterSpacing = 1.4.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    ),
+                    color = tokens.accentPrimary
+                )
+                HorizontalDivider(
+                    modifier = Modifier.weight(1f),
+                    thickness = 1.dp,
+                    color = tokens.cardBorder
+                )
+            }
+        }
+
+        VisualPreset.APPLE_HEALTH_CLEAN -> {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.2).sp
+                ),
+                color = tokens.textPrimary,
+                modifier = Modifier.padding(start = 2.dp, top = 6.dp, bottom = 0.dp)
+            )
+        }
+
+        VisualPreset.GOOGLE_HEALTH_FOCUS -> {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = tokens.textSecondary,
+                modifier = Modifier.padding(start = 6.dp, top = 4.dp, bottom = 0.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun HeaderIconAction(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    IconButton(onClick = onClick, modifier = Modifier.size(34.dp)) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(21.dp)
+        )
+    }
+}
+
+// =========================================================================
+// PRESET-SPECIFIC BOTTOM NAVIGATION BAR
+// - Garmin: Dark docked bar with sharp 2.5dp top-edge cyan accent bar
+// - Apple: Classic clean iOS tab bar, 0.5dp top divider, zero active pill
+// - Google: Material 3 NavigationBar with wide 64x32dp tonal pill indicator
+// =========================================================================
 @Composable
 private fun VitalDeckBottomNavBar(
     tabs: List<DashboardTab>,
@@ -527,18 +1076,32 @@ private fun VitalDeckBottomNavBar(
 ) {
     val tokens = LocalVitalDeckTokens.current
     val scrollable = tabs.size > 4
+    val navSurfaceColor = when (tokens.preset) {
+        VisualPreset.GOOGLE_HEALTH_FOCUS -> if (tokens.isDark) tokens.cardBackground else tokens.cardBackground
+        VisualPreset.APPLE_HEALTH_CLEAN -> if (tokens.isDark) Color(0xFF161618) else Color(0xFFF9F9FB)
+        VisualPreset.GARMIN_PERFORMANCE -> tokens.cardBackground
+    }
 
     Surface(
-        color = tokens.cardBackground,
+        color = navSurfaceColor,
+        shadowElevation = if (tokens.preset == VisualPreset.GOOGLE_HEALTH_FOCUS && !tokens.isDark) 2.dp else 0.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.navigationBarsPadding()) {
-            HorizontalDivider(thickness = 0.8.dp, color = tokens.cardBorder)
+            if (tokens.preset != VisualPreset.GOOGLE_HEALTH_FOCUS) {
+                HorizontalDivider(
+                    thickness = if (tokens.preset == VisualPreset.APPLE_HEALTH_CLEAN) 0.5.dp else 1.dp,
+                    color = tokens.cardBorder
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(if (scrollable) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(
+                        horizontal = 8.dp,
+                        vertical = if (tokens.preset == VisualPreset.GARMIN_PERFORMANCE) 0.dp else 6.dp
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = if (scrollable) Arrangement.spacedBy(4.dp) else Arrangement.SpaceEvenly
             ) {
@@ -547,41 +1110,17 @@ private fun VitalDeckBottomNavBar(
                     BottomNavItem(
                         tab = tab,
                         selected = selected,
+                        preset = tokens.preset,
                         onClick = { onSelectTab(tab.id) },
                         modifier = if (scrollable) Modifier.width(82.dp) else Modifier.weight(1f)
                     )
                 }
 
                 // Manage / Add custom tabs button right in the bottom bar
-                Column(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable(onClick = onOpenTabManager)
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 36.dp, height = 28.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(tokens.cardElevated),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = "Manage custom tabs",
-                            tint = tokens.accentPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Text(
-                        text = "Tabs",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tokens.textMuted,
-                        maxLines = 1
-                    )
-                }
+                BottomNavTabsButton(
+                    preset = tokens.preset,
+                    onClick = onOpenTabManager
+                )
             }
         }
     }
@@ -591,39 +1130,167 @@ private fun VitalDeckBottomNavBar(
 private fun BottomNavItem(
     tab: DashboardTab,
     selected: Boolean,
+    preset: VisualPreset,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalVitalDeckTokens.current
+    when (preset) {
+        VisualPreset.GARMIN_PERFORMANCE -> {
+            Column(
+                modifier = modifier
+                    .clickable(onClick = onClick)
+                    .padding(bottom = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.65f)
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(bottomStart = 3.dp, bottomEnd = 3.dp))
+                        .background(if (selected) tokens.accentPrimary else Color.Transparent)
+                )
+                Spacer(Modifier.height(6.dp))
+                Icon(
+                    imageVector = tabIconVector(tab.icon),
+                    contentDescription = tab.title,
+                    tint = if (selected) tokens.accentPrimary else tokens.textMuted,
+                    modifier = Modifier.size(21.dp)
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = tab.title.uppercase(),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, letterSpacing = 0.5.sp),
+                    color = if (selected) tokens.accentPrimary else tokens.textSecondary,
+                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        VisualPreset.APPLE_HEALTH_CLEAN -> {
+            Column(
+                modifier = modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onClick)
+                    .padding(vertical = 4.dp, horizontal = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Icon(
+                    imageVector = tabIconVector(tab.icon),
+                    contentDescription = tab.title,
+                    tint = if (selected) tokens.accentPrimary else tokens.textMuted,
+                    modifier = Modifier.size(24.dp)
+                )
+                Text(
+                    text = tab.title,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = if (selected) tokens.accentPrimary else tokens.textMuted,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        VisualPreset.GOOGLE_HEALTH_FOCUS -> {
+            Column(
+                modifier = modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(onClick = onClick)
+                    .padding(vertical = 4.dp, horizontal = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 64.dp, height = 32.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (selected) tokens.accentPrimary.copy(alpha = 0.22f) else Color.Transparent),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = tabIconVector(tab.icon),
+                        contentDescription = tab.title,
+                        tint = if (selected) tokens.accentPrimary else tokens.textSecondary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Text(
+                    text = tab.title,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = if (selected) tokens.textPrimary else tokens.textSecondary,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BottomNavTabsButton(
+    preset: VisualPreset,
+    onClick: () -> Unit
+) {
+    val tokens = LocalVitalDeckTokens.current
     Column(
-        modifier = modifier
+        modifier = Modifier
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 6.dp, horizontal = 4.dp),
+            .padding(
+                horizontal = 10.dp,
+                vertical = if (preset == VisualPreset.GARMIN_PERFORMANCE) 8.dp else 4.dp
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(width = 52.dp, height = 28.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(if (selected) tokens.accentPrimary.copy(alpha = 0.18f) else Color.Transparent),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = tabIconVector(tab.icon),
-                contentDescription = tab.title,
-                tint = if (selected) tokens.accentPrimary else tokens.textMuted,
-                modifier = Modifier.size(20.dp)
-            )
+        when (preset) {
+            VisualPreset.APPLE_HEALTH_CLEAN -> {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "Manage custom tabs",
+                    tint = tokens.textMuted,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
+            VisualPreset.GOOGLE_HEALTH_FOCUS -> {
+                Box(
+                    modifier = Modifier
+                        .size(width = 44.dp, height = 32.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(tokens.cardElevated),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Manage custom tabs",
+                        tint = tokens.accentPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            VisualPreset.GARMIN_PERFORMANCE -> {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "Manage custom tabs",
+                    tint = tokens.textMuted,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
         }
         Text(
-            text = tab.title,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (selected) tokens.accentPrimary else tokens.textSecondary,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            text = if (preset == VisualPreset.GARMIN_PERFORMANCE) "TABS" else "Tabs",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = if (preset == VisualPreset.GARMIN_PERFORMANCE) 9.5.sp else 10.sp
+            ),
+            color = tokens.textMuted,
+            maxLines = 1
         )
     }
 }

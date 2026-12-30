@@ -16,16 +16,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
+import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
-import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MonitorHeart
@@ -48,10 +49,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.vitaldeck.app.domain.model.AiCoachBrief
 import com.vitaldeck.app.domain.model.AiEngineStatus
 import com.vitaldeck.app.domain.model.DailyHealthSnapshot
@@ -60,6 +63,7 @@ import com.vitaldeck.app.domain.model.DerivedInsights
 import com.vitaldeck.app.domain.model.GadgetbridgeStatus
 import com.vitaldeck.app.domain.model.HealthPatternReport
 import com.vitaldeck.app.domain.model.SignalSeverity
+import com.vitaldeck.app.domain.model.VisualPreset
 import com.vitaldeck.app.domain.model.WidgetSize
 import com.vitaldeck.app.domain.model.WidgetType
 import com.vitaldeck.app.ui.theme.LocalVitalDeckTokens
@@ -75,6 +79,7 @@ fun HealthWidgetCard(
     aiBrief: AiCoachBrief? = null,
     aiEngineStatus: AiEngineStatus = AiEngineStatus(),
     isEditMode: Boolean,
+    isFeaturedHero: Boolean = false,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     onMoveUp: () -> Unit,
@@ -88,12 +93,40 @@ fun HealthWidgetCard(
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalVitalDeckTokens.current
-    val borderColor = when {
-        isEditMode -> tokens.accentPrimary.copy(alpha = 0.75f)
-        widget.type == WidgetType.AI_COACH_BRIEF -> tokens.accentPrimary.copy(alpha = 0.42f)
-        else -> tokens.cardBorder
+    val isGoogle = tokens.preset == VisualPreset.GOOGLE_HEALTH_FOCUS
+    val isApple = tokens.preset == VisualPreset.APPLE_HEALTH_CLEAN
+    val isGarmin = tokens.preset == VisualPreset.GARMIN_PERFORMANCE
+
+    val cardColor = when {
+        isGoogle && isFeaturedHero -> lerp(tokens.cardBackground, tokens.accentPrimary, if (tokens.isDark) 0.14f else 0.08f)
+        isGoogle && widget.type == WidgetType.AI_COACH_BRIEF -> tokens.cardElevated
+        else -> tokens.cardBackground
     }
-    val borderWidth = if (isEditMode) 1.5.dp else tokens.cardBorderWidth
+
+    val borderStroke = when {
+        isEditMode -> BorderStroke(1.5.dp, tokens.accentPrimary.copy(alpha = 0.75f))
+        isGoogle -> null
+        isApple && !tokens.isDark -> null
+        widget.type == WidgetType.AI_COACH_BRIEF -> BorderStroke(
+            width = if (tokens.cardBorderWidth > 0.dp) tokens.cardBorderWidth else 0.8.dp,
+            color = tokens.accentPrimary.copy(alpha = 0.42f)
+        )
+        tokens.cardBorderWidth > 0.dp -> BorderStroke(tokens.cardBorderWidth, tokens.cardBorder)
+        else -> null
+    }
+
+    val elevation = when {
+        isApple && !tokens.isDark && !isEditMode -> 1.5.dp
+        isGoogle && !tokens.isDark && !isEditMode -> 0.5.dp
+        else -> 0.dp
+    }
+
+    val contentPadding = when {
+        widget.size == WidgetSize.COMPACT -> 12.dp
+        isGoogle -> 18.dp
+        isGarmin -> 14.dp
+        else -> 16.dp
+    }
 
     Surface(
         modifier = modifier
@@ -106,76 +139,88 @@ fun HealthWidgetCard(
                 }
             ),
         shape = RoundedCornerShape(tokens.cardCornerRadius),
-        color = tokens.cardBackground,
-        border = BorderStroke(borderWidth, borderColor)
+        color = cardColor,
+        shadowElevation = elevation,
+        border = borderStroke
     ) {
-        Column(modifier = Modifier.padding(if (widget.size == WidgetSize.COMPACT) 12.dp else 16.dp)) {
-            if (isEditMode) {
-                WidgetEditControlsBar(
-                    size = widget.size,
-                    canMoveUp = canMoveUp,
-                    canMoveDown = canMoveDown,
-                    onMoveUp = onMoveUp,
-                    onMoveDown = onMoveDown,
-                    onCycleSize = onCycleSize,
-                    onRemove = onRemove
-                )
-                Spacer(Modifier.height(8.dp))
-            }
-
-            when (widget.type) {
-                WidgetType.READINESS_GAUGE -> ReadinessWidgetContent(widget.size, snapshot, insights)
-                WidgetType.ACTIVITY_RINGS -> ActivityRingsWidgetContent(widget.size, snapshot, insights)
-                WidgetType.BODY_BATTERY -> BodyBatteryWidgetContent(widget.size, insights)
-                WidgetType.STEPS_CARD -> StepsWidgetContent(widget.size, snapshot)
-                WidgetType.HEART_RATE -> HeartRateWidgetContent(widget.size, snapshot)
-                WidgetType.SLEEP_STAGES -> SleepStagesWidgetContent(widget.size, snapshot, insights)
-                WidgetType.HRV_STATUS -> HrvWidgetContent(widget.size, snapshot)
-                WidgetType.CARDIO_LOAD -> CardioLoadWidgetContent(widget.size, snapshot, insights)
-                WidgetType.STRESS_LEVEL -> StressWidgetContent(widget.size, snapshot)
-                WidgetType.SPO2_RESPIRATION -> Spo2RespirationWidgetContent(widget.size, snapshot)
-                WidgetType.RECENT_WORKOUTS -> RecentWorkoutsWidgetContent(widget.size, snapshot)
-                WidgetType.BODY_COMPOSITION -> BodyCompositionWidgetContent(widget.size, snapshot)
-                WidgetType.GADGETBRIDGE_SYNC -> GadgetbridgeWidgetContent(
-                    size = widget.size,
-                    status = gadgetbridgeStatus,
-                    onSyncNow = onTriggerGadgetbridgeSync,
-                    onExportDb = onTriggerGadgetbridgeExport,
-                    onOpenManager = onOpenGadgetbridgeSheet
-                )
-                WidgetType.AI_COACH_BRIEF -> AiCoachBriefWidgetContent(
-                    size = widget.size,
-                    patternReport = patternReport,
-                    aiBrief = aiBrief,
-                    aiEngineStatus = aiEngineStatus
+        Column {
+            // Garmin athletic top accent bar on featured "In Focus" hero card
+            if (isGarmin && isFeaturedHero && !isEditMode) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(tokens.accentPrimary)
                 )
             }
-
-            val sourceApp = snapshot.metricSources[widget.type]
-            if (sourceApp != null &&
-                widget.type != WidgetType.GADGETBRIDGE_SYNC &&
-                widget.type != WidgetType.AI_COACH_BRIEF &&
-                widget.size != WidgetSize.COMPACT
-            ) {
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Source: $sourceApp",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tokens.textMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+            Column(modifier = Modifier.padding(contentPadding)) {
+                if (isEditMode) {
+                    WidgetEditControlsBar(
+                        size = widget.size,
+                        canMoveUp = canMoveUp,
+                        canMoveDown = canMoveDown,
+                        onMoveUp = onMoveUp,
+                        onMoveDown = onMoveDown,
+                        onCycleSize = onCycleSize,
+                        onRemove = onRemove
                     )
-                    if (widget.type == WidgetType.SLEEP_STAGES && snapshot.sleepSummary.recentSessions.size > 1) {
+                    Spacer(Modifier.height(8.dp))
+                }
+
+                when (widget.type) {
+                    WidgetType.READINESS_GAUGE -> ReadinessWidgetContent(widget.size, snapshot, insights)
+                    WidgetType.ACTIVITY_RINGS -> ActivityRingsWidgetContent(widget.size, snapshot, insights)
+                    WidgetType.BODY_BATTERY -> BodyBatteryWidgetContent(widget.size, insights)
+                    WidgetType.STEPS_CARD -> StepsWidgetContent(widget.size, snapshot)
+                    WidgetType.HEART_RATE -> HeartRateWidgetContent(widget.size, snapshot)
+                    WidgetType.SLEEP_STAGES -> SleepStagesWidgetContent(widget.size, snapshot, insights)
+                    WidgetType.HRV_STATUS -> HrvWidgetContent(widget.size, snapshot)
+                    WidgetType.CARDIO_LOAD -> CardioLoadWidgetContent(widget.size, snapshot, insights)
+                    WidgetType.STRESS_LEVEL -> StressWidgetContent(widget.size, snapshot)
+                    WidgetType.SPO2_RESPIRATION -> Spo2RespirationWidgetContent(widget.size, snapshot)
+                    WidgetType.RECENT_WORKOUTS -> RecentWorkoutsWidgetContent(widget.size, snapshot)
+                    WidgetType.BODY_COMPOSITION -> BodyCompositionWidgetContent(widget.size, snapshot)
+                    WidgetType.GADGETBRIDGE_SYNC -> GadgetbridgeWidgetContent(
+                        size = widget.size,
+                        status = gadgetbridgeStatus,
+                        onSyncNow = onTriggerGadgetbridgeSync,
+                        onExportDb = onTriggerGadgetbridgeExport,
+                        onOpenManager = onOpenGadgetbridgeSheet
+                    )
+                    WidgetType.AI_COACH_BRIEF -> AiCoachBriefWidgetContent(
+                        size = widget.size,
+                        patternReport = patternReport,
+                        aiBrief = aiBrief,
+                        aiEngineStatus = aiEngineStatus
+                    )
+                }
+
+                val sourceApp = snapshot.metricSources[widget.type]
+                if (sourceApp != null &&
+                    widget.type != WidgetType.GADGETBRIDGE_SYNC &&
+                    widget.type != WidgetType.AI_COACH_BRIEF &&
+                    widget.size != WidgetSize.COMPACT
+                ) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = "${snapshot.sleepSummary.recentSessions.size} sessions",
+                            text = "Source: $sourceApp",
                             style = MaterialTheme.typography.labelSmall,
-                            color = tokens.sleepColor
+                            color = tokens.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        if (widget.type == WidgetType.SLEEP_STAGES && snapshot.sleepSummary.recentSessions.size > 1) {
+                            Text(
+                                text = "${snapshot.sleepSummary.recentSessions.size} sessions",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.sleepColor
+                            )
+                        }
                     }
                 }
             }
@@ -275,42 +320,146 @@ private fun WidgetHeader(
     trailingBadge: String? = null
 ) {
     val tokens = LocalVitalDeckTokens.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.weight(1f)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(24.dp)
-                    .clip(CircleShape)
-                    .background(tint.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center
+    when (tokens.preset) {
+        VisualPreset.APPLE_HEALTH_CLEAN -> {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = tint,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    if (trailingBadge != null) {
+                        Text(
+                            text = trailingBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.textMuted,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = tokens.textMuted.copy(alpha = 0.7f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = tokens.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
 
-        if (trailingBadge != null) {
-            Text(
-                text = trailingBadge,
-                style = MaterialTheme.typography.labelSmall,
-                color = tint,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1
-            )
+        VisualPreset.GOOGLE_HEALTH_FOCUS -> {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(tint.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+                    }
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = tokens.textPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (trailingBadge != null) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = tint.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = trailingBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tint,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        VisualPreset.GARMIN_PERFORMANCE -> {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(tint.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(13.dp))
+                    }
+                    Text(
+                        text = title.uppercase(),
+                        style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.7.sp),
+                        color = tokens.textSecondary,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (trailingBadge != null) {
+                    Text(
+                        text = trailingBadge,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tint,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+            }
         }
     }
 }
@@ -671,7 +820,7 @@ private fun HrvWidgetContent(
     val delta = snapshot.hrvMs - snapshot.hrvBaselineMs
     val status = if (delta >= -2.0) "Balanced" else "Strained"
     WidgetHeader(
-        title = "HRV Status",
+        title = if (size == WidgetSize.HALF || size == WidgetSize.COMPACT) "HRV" else "HRV Status",
         icon = Icons.Rounded.MonitorHeart,
         tint = tokens.accentPrimary,
         trailingBadge = status
