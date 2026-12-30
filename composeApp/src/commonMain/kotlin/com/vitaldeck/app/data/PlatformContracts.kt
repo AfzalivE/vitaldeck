@@ -1,0 +1,51 @@
+package com.vitaldeck.app.data
+
+import com.vitaldeck.app.domain.model.DailyHealthSnapshot
+import com.vitaldeck.app.domain.model.DashboardConfig
+import com.vitaldeck.app.domain.model.GadgetbridgeDataType
+import com.vitaldeck.app.domain.model.GadgetbridgeDevice
+import com.vitaldeck.app.domain.model.GadgetbridgeFlavor
+import com.vitaldeck.app.domain.model.GadgetbridgeStatus
+import com.vitaldeck.app.domain.model.HealthPermissionState
+import com.vitaldeck.app.domain.model.HealthPlatform
+import kotlinx.coroutines.flow.StateFlow
+
+interface HealthDataSource {
+    val platform: HealthPlatform
+    suspend fun getPermissionState(): HealthPermissionState
+    suspend fun requestPermissions(): HealthPermissionState
+    suspend fun readTodaySnapshot(): DailyHealthSnapshot?
+    fun openPlatformHealthSettings()
+}
+
+interface GadgetbridgeController {
+    val status: StateFlow<GadgetbridgeStatus>
+    fun refreshInstalledFlavors()
+    fun selectFlavor(flavor: GadgetbridgeFlavor)
+    fun setSelectedDataTypes(types: Set<GadgetbridgeDataType>)
+    fun addOrUpdateDevice(device: GadgetbridgeDevice)
+    fun removeDevice(deviceId: String)
+    fun triggerActivitySync(deviceMac: String? = null)
+    fun triggerBluetoothConnect(deviceMac: String)
+    fun triggerBluetoothDisconnect(deviceMac: String)
+    fun triggerDatabaseExport()
+    fun triggerZipExport()
+    fun configureAutoSync(enabled: Boolean, intervalMinutes: Int, refreshHealthAfterSync: Boolean)
+    fun openGadgetbridgeApp()
+    fun setOnSyncCompletedCallback(callback: () -> Unit)
+}
+
+interface DashboardConfigStore {
+    fun loadConfig(): DashboardConfig?
+    fun saveConfig(config: DashboardConfig)
+    fun clearConfig()
+}
+
+data class PlatformServices(
+    val healthDataSource: HealthDataSource,
+    val gadgetbridgeController: GadgetbridgeController,
+    val configStore: DashboardConfigStore,
+    val platformName: String
+)
+
+expect fun createPlatformServices(): PlatformServices

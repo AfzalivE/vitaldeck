@@ -1,0 +1,171 @@
+package com.vitaldeck.app.domain.model
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class VisualPreset(
+    val displayName: String,
+    val subtitle: String
+) {
+    GARMIN_PERFORMANCE(
+        displayName = "Garmin Performance",
+        subtitle = "Data-dense rings, high-contrast athletic telemetry"
+    ),
+    APPLE_HEALTH_CLEAN(
+        displayName = "Apple Health Clean",
+        subtitle = "Crisp category cards, vibrant rings, clean hierarchy"
+    ),
+    GOOGLE_HEALTH_FOCUS(
+        displayName = "Google Health Focus",
+        subtitle = "Warm tonal surfaces, readiness & cardio load focus"
+    )
+}
+
+@Serializable
+enum class ThemeMode(val displayName: String) {
+    SYSTEM("System"),
+    DARK("Dark"),
+    LIGHT("Light")
+}
+
+@Serializable
+enum class WidgetSize(val displayName: String, val spanColumns: Int) {
+    COMPACT("Compact", 1),
+    HALF("Half", 1),
+    WIDE("Wide", 2),
+    HERO("Hero", 2)
+}
+
+@Serializable
+enum class WidgetCategory(val displayName: String) {
+    OVERVIEW("Overview"),
+    ACTIVITY("Activity"),
+    VITALS("Heart & Vitals"),
+    RECOVERY("Sleep & Recovery"),
+    DEVICES("Devices & Sync")
+}
+
+@Serializable
+enum class WidgetType(
+    val displayName: String,
+    val description: String,
+    val category: WidgetCategory,
+    val defaultSize: WidgetSize
+) {
+    READINESS_GAUGE(
+        displayName = "Training Readiness",
+        description = "Composite readiness score driven by HRV, sleep, and resting HR",
+        category = WidgetCategory.OVERVIEW,
+        defaultSize = WidgetSize.HERO
+    ),
+    ACTIVITY_RINGS(
+        displayName = "Activity Rings",
+        description = "Concentric Move, Exercise, and Step goal rings",
+        category = WidgetCategory.ACTIVITY,
+        defaultSize = WidgetSize.WIDE
+    ),
+    BODY_BATTERY(
+        displayName = "Body Battery",
+        description = "Estimated energy reserve with overnight recharge and daytime drain",
+        category = WidgetCategory.RECOVERY,
+        defaultSize = WidgetSize.HALF
+    ),
+    STEPS_CARD(
+        displayName = "Steps & Distance",
+        description = "Daily step counter with 7-day trend bar chart",
+        category = WidgetCategory.ACTIVITY,
+        defaultSize = WidgetSize.HALF
+    ),
+    HEART_RATE(
+        displayName = "Heart Rate",
+        description = "Current, resting, min/max BPM and intraday curve",
+        category = WidgetCategory.VITALS,
+        defaultSize = WidgetSize.WIDE
+    ),
+    SLEEP_STAGES(
+        displayName = "Sleep Stages",
+        description = "Sleep score, duration, efficiency, and stage breakdown",
+        category = WidgetCategory.RECOVERY,
+        defaultSize = WidgetSize.WIDE
+    ),
+    HRV_STATUS(
+        displayName = "HRV Status",
+        description = "Heart rate variability vs personal baseline",
+        category = WidgetCategory.VITALS,
+        defaultSize = WidgetSize.HALF
+    ),
+    CARDIO_LOAD(
+        displayName = "Cardio Load",
+        description = "Target cardiovascular load zone and 7-day workload",
+        category = WidgetCategory.ACTIVITY,
+        defaultSize = WidgetSize.WIDE
+    ),
+    STRESS_LEVEL(
+        displayName = "Stress Monitor",
+        description = "All-day stress score and hourly stress distribution",
+        category = WidgetCategory.RECOVERY,
+        defaultSize = WidgetSize.HALF
+    ),
+    SPO2_RESPIRATION(
+        displayName = "SpO2 & Vitals",
+        description = "Blood oxygen saturation, respiration rate, and VO2 Max",
+        category = WidgetCategory.VITALS,
+        defaultSize = WidgetSize.HALF
+    ),
+    RECENT_WORKOUTS(
+        displayName = "Recent Workouts",
+        description = "Latest recorded workouts with heart rate and training load",
+        category = WidgetCategory.ACTIVITY,
+        defaultSize = WidgetSize.WIDE
+    ),
+    BODY_COMPOSITION(
+        displayName = "Body & Hydration",
+        description = "Weight, body fat percentage, and daily hydration progress",
+        category = WidgetCategory.OVERVIEW,
+        defaultSize = WidgetSize.HALF
+    ),
+    GADGETBRIDGE_SYNC(
+        displayName = "Gadgetbridge Sync",
+        description = "Trigger wearable syncs, BT connect, and DB exports via Intent API",
+        category = WidgetCategory.DEVICES,
+        defaultSize = WidgetSize.WIDE
+    )
+}
+
+@Serializable
+enum class TabIcon(val label: String) {
+    DASHBOARD("Dashboard"),
+    HEART("Heart"),
+    SLEEP("Sleep"),
+    FITNESS("Fitness"),
+    WATCH("Watch"),
+    TRENDS("Trends"),
+    STAR("Favorites"),
+    BOLT("Energy")
+}
+
+@Serializable
+data class DashboardWidget(
+    val id: String,
+    val type: WidgetType,
+    val size: WidgetSize = type.defaultSize,
+    val visible: Boolean = true
+)
+
+@Serializable
+data class DashboardTab(
+    val id: String,
+    val title: String,
+    val icon: TabIcon = TabIcon.DASHBOARD,
+    val widgets: List<DashboardWidget>
+)
+
+@Serializable
+data class DashboardConfig(
+    val visualPreset: VisualPreset = VisualPreset.GARMIN_PERFORMANCE,
+    val themeMode: ThemeMode = ThemeMode.DARK,
+    val tabs: List<DashboardTab>,
+    val activeTabId: String,
+    val useDemoDataWhenEmpty: Boolean = true,
+    val compactSpacing: Boolean = false
+)

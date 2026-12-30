@@ -1,0 +1,27 @@
+# Gradle
+.gradle/
+build/
+**/build/
+local.properties
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Kotlin / Android
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+*.hprof
+captures/
+.cxx/
+
+# iOS / Xcode
+iosApp/DerivedData/
+iosApp/*.xcworkspace/xcuserdata/
+iosApp/*.xcodeproj/xcuserdata/
+iosApp/Pods/
