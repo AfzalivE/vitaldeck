@@ -12,6 +12,7 @@ local.properties
 
 # Kotlin / Android
 *.apk
+!releases/*.apk
 *.ap_
 *.aab
 *.dex

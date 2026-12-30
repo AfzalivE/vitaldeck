@@ -2,7 +2,7 @@
 
 **VitalDeck** is a privacy-first, **Kotlin Multiplatform (Compose Multiplatform)** health dashboard that unifies **Android Health Connect**, **Apple HealthKit**, and **Gadgetbridge** wearable synchronization behind a deeply customizable multi-tab interface inspired by **Garmin Connect**, **Apple Health**, and **Google Health**.
 
-> **Download Android APK:** Grab the latest pre-built debug APK from [GitHub Releases](https://github.com/AfzalivE/vitaldeck/releases).
+> **Download Android APK (1.6 MB, R8-optimized):** [VitalDeck-v1.0.0-alpha.apk](https://github.com/AfzalivE/vitaldeck/raw/main/releases/VitalDeck-v1.0.0-alpha.apk) (`minSdk 26` / Android 8.0+)
 
 ## Screenshots
 
