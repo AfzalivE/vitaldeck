@@ -118,3 +118,89 @@ data class DerivedInsights(
     val exerciseRingProgress: Float,
     val stepsRingProgress: Float
 )
+
+@Serializable
+enum class HistoryRange(val shortLabel: String, val fullLabel: String) {
+    DAY("D", "Day"),
+    WEEK("W", "Week"),
+    MONTH("M", "Month"),
+    SIX_MONTHS("6M", "6 Months"),
+    YEAR("Y", "Year")
+}
+
+@Serializable
+data class HistoryEntry(
+    val label: String,
+    val detailLabel: String,
+    val value: Double,
+    val formattedValue: String,
+    val subtitle: String = ""
+)
+
+@Serializable
+data class MetricHistoryData(
+    val metric: WidgetType,
+    val range: HistoryRange,
+    val periodOffset: Int,
+    val periodTitle: String,
+    val unit: String,
+    val primarySummaryLabel: String,
+    val primarySummaryValue: String,
+    val avgLabel: String,
+    val minLabel: String,
+    val maxLabel: String,
+    val isCumulative: Boolean,
+    val hasData: Boolean,
+    val points: List<TrendPoint>,
+    val entries: List<HistoryEntry>
+)
+
+fun emptyHealthSnapshot(
+    platform: HealthPlatform,
+    dateLabel: String = "Today",
+    nowMillis: Long = 0L
+): DailyHealthSnapshot = DailyHealthSnapshot(
+    dateLabel = dateLabel,
+    lastUpdatedEpochMillis = nowMillis,
+    sourcePlatform = platform,
+    isDemoData = false,
+    steps = 0,
+    activeCaloriesKcal = 0,
+    totalCaloriesKcal = 0,
+    activeMinutes = 0,
+    distanceKm = 0.0,
+    restingHeartRateBpm = 0,
+    currentHeartRateBpm = 0,
+    minHeartRateBpm = 0,
+    maxHeartRateBpm = 0,
+    heartRateSamples = emptyList(),
+    hrvMs = 0.0,
+    hrvBaselineMs = 0.0,
+    hrvWeeklyTrend = emptyList(),
+    sleepSummary = SleepSummary(0, 0, 0, 0, 0, "--", "--", 0, emptyList()),
+    spo2Percent = 0.0,
+    respiratoryRateBrpm = 0.0,
+    vo2Max = 0.0,
+    stressAverage = 0,
+    stressHourly = emptyList(),
+    weightKg = null,
+    bodyFatPercent = null,
+    hydrationLiters = 0.0,
+    recentWorkouts = emptyList(),
+    weeklySteps = emptyList(),
+    weeklyCardioLoad = emptyList()
+)
+
+fun DailyHealthSnapshot.hasAnyTelemetry(): Boolean =
+    steps > 0 ||
+        activeCaloriesKcal > 0 ||
+        currentHeartRateBpm > 0 ||
+        restingHeartRateBpm > 0 ||
+        heartRateSamples.isNotEmpty() ||
+        hrvMs > 0.0 ||
+        sleepSummary.totalMinutes > 0 ||
+        spo2Percent > 0.0 ||
+        recentWorkouts.isNotEmpty() ||
+        weightKg != null ||
+        hydrationLiters > 0.0
+

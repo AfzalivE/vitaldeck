@@ -8,6 +8,9 @@ import com.vitaldeck.app.domain.model.GadgetbridgeFlavor
 import com.vitaldeck.app.domain.model.GadgetbridgeStatus
 import com.vitaldeck.app.domain.model.HealthPermissionState
 import com.vitaldeck.app.domain.model.HealthPlatform
+import com.vitaldeck.app.domain.model.HistoryRange
+import com.vitaldeck.app.domain.model.MetricHistoryData
+import com.vitaldeck.app.domain.model.WidgetType
 import kotlinx.coroutines.flow.StateFlow
 
 interface HealthDataSource {
@@ -15,6 +18,11 @@ interface HealthDataSource {
     suspend fun getPermissionState(): HealthPermissionState
     suspend fun requestPermissions(): HealthPermissionState
     suspend fun readTodaySnapshot(): DailyHealthSnapshot?
+    suspend fun readMetricHistory(
+        metric: WidgetType,
+        range: HistoryRange,
+        periodOffset: Int
+    ): MetricHistoryData?
     fun openPlatformHealthSettings()
 }
 

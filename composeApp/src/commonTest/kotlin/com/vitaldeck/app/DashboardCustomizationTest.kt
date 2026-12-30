@@ -35,10 +35,15 @@ class DashboardCustomizationTest {
     }
 
     private class FakeHealthDataSource : HealthDataSource {
-        override val platform: HealthPlatform = HealthPlatform.DEMO_SIMULATOR
+        override val platform: HealthPlatform = HealthPlatform.ANDROID_HEALTH_CONNECT
         override suspend fun getPermissionState(): HealthPermissionState = HealthPermissionState.NOT_GRANTED
         override suspend fun requestPermissions(): HealthPermissionState = HealthPermissionState.NOT_GRANTED
         override suspend fun readTodaySnapshot(): DailyHealthSnapshot? = null
+        override suspend fun readMetricHistory(
+            metric: WidgetType,
+            range: com.vitaldeck.app.domain.model.HistoryRange,
+            periodOffset: Int
+        ): com.vitaldeck.app.domain.model.MetricHistoryData? = null
         override fun openPlatformHealthSettings() = Unit
     }
 
@@ -59,6 +64,54 @@ class DashboardCustomizationTest {
         override fun configureAutoSync(enabled: Boolean, intervalMinutes: Int, refreshHealthAfterSync: Boolean) = Unit
         override fun openGadgetbridgeApp() = Unit
         override fun setOnSyncCompletedCallback(callback: () -> Unit) = Unit
+    }
+
+    @Test
+    fun freshInstallShowsOnboardingAndNoDemoDataByDefault() {
+        val store = InMemoryConfigStore()
+        val holder = VitalDeckStateHolder(
+            healthDataSource = FakeHealthDataSource(),
+            gadgetbridgeController = FakeGadgetbridgeController(),
+            configStore = store,
+            scope = TestScope()
+        )
+
+        assertTrue(holder.uiState.value.shouldShowOnboarding)
+        assertEquals(false, holder.uiState.value.config.demoModeEnabled)
+        assertEquals(false, holder.uiState.value.snapshot.isDemoData)
+        assertEquals(0, holder.uiState.value.snapshot.steps)
+
+        holder.startDemoModeFromOnboarding()
+        assertEquals(false, holder.uiState.value.shouldShowOnboarding)
+        assertTrue(holder.uiState.value.config.demoModeEnabled)
+    }
+
+    @Test
+    fun metricDetailSwitchesRangesAndStepsThroughPastPeriods() {
+        val scope = TestScope()
+        val holder = VitalDeckStateHolder(
+            healthDataSource = FakeHealthDataSource(),
+            gadgetbridgeController = FakeGadgetbridgeController(),
+            configStore = InMemoryConfigStore(),
+            scope = scope
+        )
+
+        holder.startDemoModeFromOnboarding()
+        holder.openMetricDetail(WidgetType.STEPS_CARD)
+        assertEquals(WidgetType.STEPS_CARD, holder.uiState.value.selectedMetric)
+        assertEquals(com.vitaldeck.app.domain.model.HistoryRange.WEEK, holder.uiState.value.historyRange)
+
+        holder.selectHistoryRange(com.vitaldeck.app.domain.model.HistoryRange.YEAR)
+        assertEquals(com.vitaldeck.app.domain.model.HistoryRange.YEAR, holder.uiState.value.historyRange)
+
+        holder.stepHistoryPeriod(-1)
+        assertEquals(-1, holder.uiState.value.historyOffset)
+
+        holder.stepHistoryPeriod(5) // clamped at 0 (cannot go into the future)
+        assertEquals(0, holder.uiState.value.historyOffset)
+
+        holder.closeMetricDetail()
+        assertEquals(null, holder.uiState.value.selectedMetric)
     }
 
     @Test

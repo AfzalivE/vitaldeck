@@ -53,9 +53,10 @@ fun SettingsAndSourcesContent(
     onApplyPreset: (VisualPreset, Boolean) -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
     onToggleCompactSpacing: (Boolean) -> Unit,
-    onToggleDemoFallback: (Boolean) -> Unit,
+    onToggleDemoMode: (Boolean) -> Unit,
     onRequestHealthPermissions: () -> Unit,
     onOpenPlatformHealthSettings: () -> Unit,
+    onReopenOnboarding: () -> Unit,
     onOpenGadgetbridgeHub: () -> Unit,
     onResetLayout: () -> Unit
 ) {
@@ -95,12 +96,13 @@ fun SettingsAndSourcesContent(
                     Column {
                         Text(platform.displayName, style = MaterialTheme.typography.titleMedium, color = tokens.textPrimary)
                         Text(
-                            text = when (permissionState) {
-                                HealthPermissionState.GRANTED -> "Connected — reading live metrics"
-                                HealthPermissionState.PARTIAL -> "Partially connected — grant remaining metrics"
-                                HealthPermissionState.NOT_GRANTED -> "Not connected — tap below to grant read access"
-                                HealthPermissionState.NEEDS_INSTALL -> "Health Connect needs installation or update"
-                                HealthPermissionState.UNAVAILABLE -> "Unavailable on this device"
+                            text = when {
+                                config.demoModeEnabled -> "Demo Mode enabled — displaying sample data"
+                                permissionState == HealthPermissionState.GRANTED -> "Connected — reading live metrics"
+                                permissionState == HealthPermissionState.PARTIAL -> "Partially connected — grant remaining metrics"
+                                permissionState == HealthPermissionState.NOT_GRANTED -> "Not connected — tap below to grant read access"
+                                permissionState == HealthPermissionState.NEEDS_INSTALL -> "Health Connect needs installation or update"
+                                else -> "Unavailable on this device"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = tokens.textSecondary
@@ -127,16 +129,25 @@ fun SettingsAndSourcesContent(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        "Show rich demo telemetry when no live samples exist",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.textSecondary,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Demo Mode", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
+                        Text(
+                            "Preview dashboards and history with sample telemetry",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.textSecondary
+                        )
+                    }
                     Switch(
-                        checked = config.useDemoDataWhenEmpty,
-                        onCheckedChange = onToggleDemoFallback
+                        checked = config.demoModeEnabled,
+                        onCheckedChange = onToggleDemoMode
                     )
+                }
+                OutlinedButton(
+                    onClick = onReopenOnboarding,
+                    modifier = Modifier.fillMaxWidth(),
+                    border = BorderStroke(1.dp, tokens.cardBorder)
+                ) {
+                    Text("Open Setup Onboarding")
                 }
             }
         }

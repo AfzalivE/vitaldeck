@@ -14,17 +14,24 @@ import com.vitaldeck.app.domain.model.GadgetbridgeFlavor
 import com.vitaldeck.app.domain.model.GadgetbridgeIntentContract
 import com.vitaldeck.app.domain.model.GadgetbridgeStatus
 import com.vitaldeck.app.domain.model.SyncLogEntry
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 /**
  * Android Gadgetbridge Intent API controller.
- * Dispatches explicit broadcasts to the selected Gadgetbridge package flavor, listens for
- * completion/connection broadcasts, and manages WorkManager background auto-sync.
+ * Dispatches explicit broadcasts to the selected Gadgetbridge app flavor, listens for
+ * completion/connection broadcasts with a reliable timeout fallback (since not all devices
+ * emit ACTIVITY_SYNC_FINISH), and manages WorkManager background auto-sync.
  */
 class AndroidGadgetbridgeController(
     private val context: Context
@@ -32,6 +39,8 @@ class AndroidGadgetbridgeController(
 
     private val prefs = context.getSharedPreferences(GadgetbridgeSyncWorker.PREFS_NAME, Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var syncTimeoutJob: Job? = null
     private var onSyncCompleted: (() -> Unit)? = null
     private var receiverRegistered = false
 
@@ -44,15 +53,16 @@ class AndroidGadgetbridgeController(
             val now = System.currentTimeMillis()
             when (action) {
                 GadgetbridgeIntentContract.ACTION_ACTIVITY_SYNC_FINISH -> {
+                    syncTimeoutJob?.cancel()
                     _status.update { current ->
                         current.copy(
                             isSyncing = false,
                             lastSyncEpochMillis = now,
-                            lastSyncMessage = "Activity sync finished — refreshing health metrics",
+                            lastSyncMessage = "Wearable sync complete",
                             devices = current.devices.map { it.copy(lastSyncedEpochMillis = now) },
                             logs = appendLog(
                                 current.logs,
-                                SyncLogEntry(now, "ACTIVITY_SYNC_FINISH", "Wearable sync completed", true)
+                                SyncLogEntry(now, "Sync Complete", "Updated metrics from your wearable", true)
                             )
                         )
                     }
@@ -63,9 +73,12 @@ class AndroidGadgetbridgeController(
 
                 GadgetbridgeIntentContract.ACTION_BLUETOOTH_CONNECTED -> {
                     val mac = intent.getStringExtra(GadgetbridgeIntentContract.EXTRA_DEVICE_ADDRESS)
+                    val matchedName = _status.value.devices
+                        .firstOrNull { mac != null && it.macAddress.equals(mac, ignoreCase = true) }
+                        ?.name
                     _status.update { current ->
                         current.copy(
-                            lastSyncMessage = if (mac != null) "Connected to $mac" else "Gadget connected",
+                            lastSyncMessage = if (matchedName != null) "Connected to $matchedName" else "Wearable connected",
                             devices = current.devices.map { device ->
                                 if (mac != null && device.macAddress.equals(mac, ignoreCase = true)) {
                                     device.copy(isConnected = true)
@@ -75,59 +88,63 @@ class AndroidGadgetbridgeController(
                             },
                             logs = appendLog(
                                 current.logs,
-                                SyncLogEntry(now, "BLUETOOTH_CONNECTED", mac ?: "Device connected", true)
+                                SyncLogEntry(now, "Wearable Connected", matchedName ?: "Bluetooth connection active", true)
                             )
                         )
                     }
                 }
 
                 GadgetbridgeIntentContract.ACTION_DB_EXPORT_SUCCESS -> {
+                    syncTimeoutJob?.cancel()
                     _status.update { current ->
                         current.copy(
                             isSyncing = false,
-                            lastSyncMessage = "Gadgetbridge SQLite database export succeeded",
+                            lastSyncMessage = "Database backup exported",
                             logs = appendLog(
                                 current.logs,
-                                SyncLogEntry(now, "DATABASE_EXPORT_SUCCESS", "SQLite export completed", true)
+                                SyncLogEntry(now, "Database Backup", "SQLite export completed", true)
                             )
                         )
                     }
                 }
 
                 GadgetbridgeIntentContract.ACTION_DB_EXPORT_FAIL -> {
+                    syncTimeoutJob?.cancel()
                     _status.update { current ->
                         current.copy(
                             isSyncing = false,
-                            lastSyncMessage = "Gadgetbridge DB export failed (check Intent API & export folder)",
+                            lastSyncMessage = "Database backup failed — check Gadgetbridge export settings",
                             logs = appendLog(
                                 current.logs,
-                                SyncLogEntry(now, "DATABASE_EXPORT_FAIL", "Export failed", false)
+                                SyncLogEntry(now, "Database Backup", "Export did not complete", false)
                             )
                         )
                     }
                 }
 
                 GadgetbridgeIntentContract.ACTION_ZIP_EXPORT_SUCCESS -> {
+                    syncTimeoutJob?.cancel()
                     _status.update { current ->
                         current.copy(
                             isSyncing = false,
-                            lastSyncMessage = "Gadgetbridge ZIP backup export succeeded",
+                            lastSyncMessage = "ZIP backup exported",
                             logs = appendLog(
                                 current.logs,
-                                SyncLogEntry(now, "ZIP_EXPORT_SUCCESS", "ZIP backup completed", true)
+                                SyncLogEntry(now, "ZIP Backup", "Archive export completed", true)
                             )
                         )
                     }
                 }
 
                 GadgetbridgeIntentContract.ACTION_ZIP_EXPORT_FAIL -> {
+                    syncTimeoutJob?.cancel()
                     _status.update { current ->
                         current.copy(
                             isSyncing = false,
-                            lastSyncMessage = "Gadgetbridge ZIP backup export failed",
+                            lastSyncMessage = "ZIP backup failed — check Gadgetbridge export settings",
                             logs = appendLog(
                                 current.logs,
-                                SyncLogEntry(now, "ZIP_EXPORT_FAIL", "ZIP export failed", false)
+                                SyncLogEntry(now, "ZIP Backup", "Archive export did not complete", false)
                             )
                         )
                     }
@@ -190,9 +207,9 @@ class AndroidGadgetbridgeController(
 
         val lastBgSync = prefs.getLong(GadgetbridgeSyncWorker.KEY_LAST_BG_SYNC, 0L).takeIf { it > 0L }
         val statusMsg = if (installed.isNotEmpty()) {
-            "Detected ${installed.first().displayName} • Ready to sync"
+            "Ready to sync with Gadgetbridge"
         } else {
-            "Gadgetbridge not detected — broadcasts will target ${selectedFlavor.displayName}"
+            "Gadgetbridge not detected on this device"
         }
 
         return GadgetbridgeStatus(
@@ -236,9 +253,9 @@ class AndroidGadgetbridgeController(
                 installedFlavors = installed,
                 selectedFlavor = flavor,
                 lastSyncMessage = if (installed.isNotEmpty()) {
-                    "Detected ${installed.joinToString { it.displayName }}"
+                    "Ready to sync with ${flavor.displayName}"
                 } else {
-                    "No Gadgetbridge package detected on this device"
+                    "Gadgetbridge not detected on this device"
                 }
             )
         }
@@ -279,10 +296,35 @@ class AndroidGadgetbridgeController(
     }
 
     override fun triggerActivitySync(deviceMac: String?) {
-        val current = _status.value
+        val installed = detectInstalledFlavors()
+        val current = _status.value.copy(installedFlavors = installed)
+        val now = System.currentTimeMillis()
+
+        if (current.selectedFlavor !in installed) {
+            _status.update { state ->
+                state.copy(
+                    installedFlavors = installed,
+                    isSyncing = false,
+                    lastSyncMessage = if (installed.isEmpty()) {
+                        "Gadgetbridge isn't installed on this phone"
+                    } else {
+                        "Switch package to ${installed.first().displayName} in Gadgetbridge Hub"
+                    },
+                    logs = appendLog(
+                        state.logs,
+                        SyncLogEntry(now, "Sync Skipped", "${current.selectedFlavor.displayName} not installed", false)
+                    )
+                )
+            }
+            return
+        }
+
         val pkg = current.selectedFlavor.packageName
         val hexMask = GadgetbridgeDataType.toHexBitmask(current.selectedDataTypes)
         val cleanMac = deviceMac?.trim()?.takeIf { it.isNotEmpty() }
+        val deviceLabel = current.devices
+            .firstOrNull { cleanMac != null && it.macAddress.equals(cleanMac, ignoreCase = true) }
+            ?.name ?: "all paired devices"
 
         val intent = Intent(GadgetbridgeIntentContract.ACTION_ACTIVITY_SYNC).apply {
             setPackage(pkg)
@@ -292,30 +334,35 @@ class AndroidGadgetbridgeController(
             }
         }
 
-        val now = System.currentTimeMillis()
         runCatching {
             context.applicationContext.sendBroadcast(intent)
         }.onSuccess {
-            val targetLabel = cleanMac ?: "all connected gadgets"
+            val count = current.selectedDataTypes.size
             _status.update { state ->
                 state.copy(
+                    installedFlavors = installed,
                     isSyncing = true,
                     lastSyncEpochMillis = now,
-                    lastSyncMessage = "Sent ACTIVITY_SYNC ($hexMask) to $targetLabel",
+                    lastSyncMessage = "Syncing with $deviceLabel...",
                     logs = appendLog(
                         state.logs,
-                        SyncLogEntry(now, "ACTIVITY_SYNC", "pkg=$pkg mask=$hexMask target=$targetLabel", true)
+                        SyncLogEntry(now, "Wearable Sync", "Requested $count metrics from $deviceLabel", true)
                     )
                 )
             }
-        }.onFailure { err ->
+            scheduleSyncTimeout(
+                timeoutMillis = SYNC_TIMEOUT_MS,
+                completionMessage = "Sync request sent • Refreshing health data",
+                refreshHealthOnTimeout = current.autoSync.refreshHealthAfterSync
+            )
+        }.onFailure {
             _status.update { state ->
                 state.copy(
                     isSyncing = false,
-                    lastSyncMessage = "Broadcast failed: ${err.message ?: "unknown error"}",
+                    lastSyncMessage = "Couldn't reach Gadgetbridge — check Intent API settings",
                     logs = appendLog(
                         state.logs,
-                        SyncLogEntry(now, "ACTIVITY_SYNC", err.message ?: "Failed", false)
+                        SyncLogEntry(now, "Wearable Sync", "Unable to send sync request", false)
                     )
                 )
             }
@@ -326,6 +373,9 @@ class AndroidGadgetbridgeController(
         val cleanMac = deviceMac.trim()
         if (cleanMac.isEmpty()) return
         val pkg = _status.value.selectedFlavor.packageName
+        val deviceName = _status.value.devices
+            .firstOrNull { it.macAddress.equals(cleanMac, ignoreCase = true) }
+            ?.name ?: "wearable"
         val intent = Intent(GadgetbridgeIntentContract.ACTION_BLUETOOTH_CONNECT).apply {
             setPackage(pkg)
             putExtra(GadgetbridgeIntentContract.EXTRA_DEVICE_ADDRESS, cleanMac)
@@ -334,10 +384,10 @@ class AndroidGadgetbridgeController(
         context.applicationContext.sendBroadcast(intent)
         _status.update { state ->
             state.copy(
-                lastSyncMessage = "Requested Bluetooth connect for $cleanMac",
+                lastSyncMessage = "Connecting to $deviceName...",
                 logs = appendLog(
                     state.logs,
-                    SyncLogEntry(now, "BLUETOOTH_CONNECT", "$cleanMac via $pkg", true)
+                    SyncLogEntry(now, "Connect Watch", "Requested connection to $deviceName", true)
                 )
             )
         }
@@ -347,6 +397,9 @@ class AndroidGadgetbridgeController(
         val cleanMac = deviceMac.trim()
         if (cleanMac.isEmpty()) return
         val pkg = _status.value.selectedFlavor.packageName
+        val deviceName = _status.value.devices
+            .firstOrNull { it.macAddress.equals(cleanMac, ignoreCase = true) }
+            ?.name ?: "wearable"
         val intent = Intent(GadgetbridgeIntentContract.ACTION_BLUETOOTH_DISCONNECT).apply {
             setPackage(pkg)
             putExtra(GadgetbridgeIntentContract.EXTRA_DEVICE_ADDRESS, cleanMac)
@@ -355,54 +408,74 @@ class AndroidGadgetbridgeController(
         context.applicationContext.sendBroadcast(intent)
         _status.update { state ->
             state.copy(
-                lastSyncMessage = "Requested Bluetooth disconnect for $cleanMac",
+                lastSyncMessage = "Disconnected from $deviceName",
                 devices = state.devices.map {
                     if (it.macAddress.equals(cleanMac, ignoreCase = true)) it.copy(isConnected = false) else it
                 },
                 logs = appendLog(
                     state.logs,
-                    SyncLogEntry(now, "BLUETOOTH_DISCONNECT", "$cleanMac via $pkg", true)
+                    SyncLogEntry(now, "Disconnect Watch", "Requested disconnect from $deviceName", true)
                 )
             )
         }
     }
 
     override fun triggerDatabaseExport() {
+        val installed = detectInstalledFlavors()
+        val now = System.currentTimeMillis()
+        if (_status.value.selectedFlavor !in installed) {
+            _status.update { it.copy(isSyncing = false, lastSyncMessage = "Gadgetbridge isn't installed on this phone") }
+            return
+        }
         val pkg = _status.value.selectedFlavor.packageName
         val intent = Intent(GadgetbridgeIntentContract.ACTION_TRIGGER_DB_EXPORT).apply {
             setPackage(pkg)
         }
-        val now = System.currentTimeMillis()
         context.applicationContext.sendBroadcast(intent)
         _status.update { state ->
             state.copy(
                 isSyncing = true,
-                lastSyncMessage = "Triggered Gadgetbridge SQLite database export",
+                lastSyncMessage = "Exporting database backup...",
                 logs = appendLog(
                     state.logs,
-                    SyncLogEntry(now, "TRIGGER_DATABASE_EXPORT", "Sent to $pkg", true)
+                    SyncLogEntry(now, "Database Backup", "Requested SQLite export", true)
                 )
             )
         }
+        scheduleSyncTimeout(
+            timeoutMillis = EXPORT_TIMEOUT_MS,
+            completionMessage = "Database export request sent",
+            refreshHealthOnTimeout = false
+        )
     }
 
     override fun triggerZipExport() {
+        val installed = detectInstalledFlavors()
+        val now = System.currentTimeMillis()
+        if (_status.value.selectedFlavor !in installed) {
+            _status.update { it.copy(isSyncing = false, lastSyncMessage = "Gadgetbridge isn't installed on this phone") }
+            return
+        }
         val pkg = _status.value.selectedFlavor.packageName
         val intent = Intent(GadgetbridgeIntentContract.ACTION_TRIGGER_ZIP_EXPORT).apply {
             setPackage(pkg)
         }
-        val now = System.currentTimeMillis()
         context.applicationContext.sendBroadcast(intent)
         _status.update { state ->
             state.copy(
                 isSyncing = true,
-                lastSyncMessage = "Triggered Gadgetbridge ZIP backup export",
+                lastSyncMessage = "Exporting ZIP backup...",
                 logs = appendLog(
                     state.logs,
-                    SyncLogEntry(now, "TRIGGER_ZIP_EXPORT", "Sent to $pkg", true)
+                    SyncLogEntry(now, "ZIP Backup", "Requested archive export", true)
                 )
             )
         }
+        scheduleSyncTimeout(
+            timeoutMillis = EXPORT_TIMEOUT_MS,
+            completionMessage = "ZIP backup request sent",
+            refreshHealthOnTimeout = false
+        )
     }
 
     override fun configureAutoSync(
@@ -418,13 +491,14 @@ class AndroidGadgetbridgeController(
             .apply()
 
         val updatedConfig = AutoSyncConfig(enabled, safeInterval, refreshHealthAfterSync)
+        val intervalLabel = if (safeInterval < 60) "${safeInterval}m" else "${safeInterval / 60}h"
         _status.update { state ->
             state.copy(
                 autoSync = updatedConfig,
                 lastSyncMessage = if (enabled) {
-                    "Auto-sync scheduled every ${safeInterval}m via WorkManager"
+                    "Auto-sync scheduled every $intervalLabel"
                 } else {
-                    "Background auto-sync disabled"
+                    "Background auto-sync turned off"
                 }
             )
         }
@@ -455,6 +529,28 @@ class AndroidGadgetbridgeController(
         onSyncCompleted = callback
     }
 
+    private fun scheduleSyncTimeout(
+        timeoutMillis: Long,
+        completionMessage: String,
+        refreshHealthOnTimeout: Boolean
+    ) {
+        syncTimeoutJob?.cancel()
+        syncTimeoutJob = scope.launch {
+            delay(timeoutMillis)
+            if (_status.value.isSyncing) {
+                _status.update { state ->
+                    state.copy(
+                        isSyncing = false,
+                        lastSyncMessage = completionMessage
+                    )
+                }
+                if (refreshHealthOnTimeout) {
+                    onSyncCompleted?.invoke()
+                }
+            }
+        }
+    }
+
     private fun rescheduleAutoSyncIfEnabled() {
         val cfg = _status.value.autoSync
         if (cfg.enabled) {
@@ -476,6 +572,8 @@ class AndroidGadgetbridgeController(
     }
 
     companion object {
+        private const val SYNC_TIMEOUT_MS = 8_000L
+        private const val EXPORT_TIMEOUT_MS = 6_000L
         private const val KEY_SELECTED_FLAVOR = "selected_flavor"
         private const val KEY_DEVICES_JSON = "devices_json"
         private const val KEY_DATA_TYPES = "data_types"

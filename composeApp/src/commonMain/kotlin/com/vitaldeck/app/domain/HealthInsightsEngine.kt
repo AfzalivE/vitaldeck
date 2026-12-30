@@ -2,6 +2,7 @@ package com.vitaldeck.app.domain
 
 import com.vitaldeck.app.domain.model.DailyHealthSnapshot
 import com.vitaldeck.app.domain.model.DerivedInsights
+import com.vitaldeck.app.domain.model.hasAnyTelemetry
 import kotlin.math.roundToInt
 
 /**
@@ -11,6 +12,25 @@ import kotlin.math.roundToInt
 object HealthInsightsEngine {
 
     fun compute(snapshot: DailyHealthSnapshot): DerivedInsights {
+        if (!snapshot.hasAnyTelemetry()) {
+            return DerivedInsights(
+                readinessScore = 0,
+                readinessLabel = "No Data",
+                readinessSummary = "Connect ${snapshot.sourcePlatform.displayName} or sync your wearable to compute readiness.",
+                bodyBatteryCurrent = 0,
+                bodyBatteryPeak = 0,
+                bodyBatteryDrain = 0,
+                sleepScore = 0,
+                cardioLoadToday = 0,
+                cardioLoadTargetMin = 0,
+                cardioLoadTargetMax = 0,
+                cardioLoadStatus = "No Data",
+                moveRingProgress = 0f,
+                exerciseRingProgress = 0f,
+                stepsRingProgress = 0f
+            )
+        }
+
         val sleepScore = computeSleepScore(snapshot)
         val readinessScore = computeReadinessScore(snapshot, sleepScore)
         val readinessLabel = when {

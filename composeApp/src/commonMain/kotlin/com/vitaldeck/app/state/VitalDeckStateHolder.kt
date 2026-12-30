@@ -16,12 +16,16 @@ import com.vitaldeck.app.domain.model.GadgetbridgeDevice
 import com.vitaldeck.app.domain.model.GadgetbridgeFlavor
 import com.vitaldeck.app.domain.model.GadgetbridgeStatus
 import com.vitaldeck.app.domain.model.HealthPermissionState
+import com.vitaldeck.app.domain.model.HistoryRange
+import com.vitaldeck.app.domain.model.MetricHistoryData
 import com.vitaldeck.app.domain.model.TabIcon
 import com.vitaldeck.app.domain.model.ThemeMode
 import com.vitaldeck.app.domain.model.VisualPreset
 import com.vitaldeck.app.domain.model.WidgetSize
 import com.vitaldeck.app.domain.model.WidgetType
+import com.vitaldeck.app.domain.model.emptyHealthSnapshot
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,15 +42,26 @@ data class VitalDeckUiState(
     val permissionState: HealthPermissionState = HealthPermissionState.NOT_GRANTED,
     val isRefreshing: Boolean = false,
     val isEditMode: Boolean = false,
-    val statusMessage: String? = null
+    val statusMessage: String? = null,
+    val selectedMetric: WidgetType? = null,
+    val historyRange: HistoryRange = HistoryRange.WEEK,
+    val historyOffset: Int = 0,
+    val historyData: MetricHistoryData? = null,
+    val isHistoryLoading: Boolean = false
 ) {
     val activeTab: DashboardTab
         get() = config.tabs.firstOrNull { it.id == config.activeTabId } ?: config.tabs.first()
+
+    val shouldShowOnboarding: Boolean
+        get() = !config.hasCompletedOnboarding &&
+            !config.demoModeEnabled &&
+            permissionState != HealthPermissionState.GRANTED &&
+            permissionState != HealthPermissionState.PARTIAL
 }
 
 /**
- * Central multiplatform state manager for dashboard customization, multi-tab editing,
- * Health Connect / HealthKit refresh, and Gadgetbridge synchronization.
+ * Central multiplatform state manager for onboarding, opt-in Demo Mode, multi-tab customization,
+ * Health Connect / HealthKit telemetry & historical queries, and Gadgetbridge synchronization.
  */
 class VitalDeckStateHolder(
     private val healthDataSource: HealthDataSource,
@@ -55,6 +70,7 @@ class VitalDeckStateHolder(
     private val scope: CoroutineScope
 ) {
     private var refreshCounter = 0
+    private var historyJob: Job? = null
     private val json = Json { prettyPrint = true; encodeDefaults = true }
 
     val gadgetbridgeStatus: StateFlow<GadgetbridgeStatus> = gadgetbridgeController.status
@@ -66,7 +82,14 @@ class VitalDeckStateHolder(
         val loadedConfig = configStore.loadConfig()
             ?.takeIf { it.tabs.isNotEmpty() }
             ?: PresetLayouts.defaultConfig()
-        val initialSnapshot = SampleHealthDataProvider.createDemoSnapshot(healthDataSource.platform)
+        val initialSnapshot = if (loadedConfig.demoModeEnabled) {
+            SampleHealthDataProvider.createDemoSnapshot(healthDataSource.platform)
+        } else {
+            emptyHealthSnapshot(
+                platform = healthDataSource.platform,
+                nowMillis = Clock.System.now().toEpochMilliseconds()
+            )
+        }
         _uiState = MutableStateFlow(
             VitalDeckUiState(
                 config = loadedConfig,
@@ -77,36 +100,73 @@ class VitalDeckStateHolder(
         uiState = _uiState.asStateFlow()
 
         gadgetbridgeController.setOnSyncCompletedCallback {
-            refreshHealthData(showStatusBanner = true)
+            refreshHealthData(showStatusBanner = false)
         }
 
         scope.launch {
             val perm = healthDataSource.getPermissionState()
+            if ((perm == HealthPermissionState.GRANTED || perm == HealthPermissionState.PARTIAL) &&
+                !_uiState.value.config.hasCompletedOnboarding
+            ) {
+                updateConfig { it.copy(hasCompletedOnboarding = true) }
+            }
             _uiState.update { it.copy(permissionState = perm) }
-            if (perm == HealthPermissionState.GRANTED || perm == HealthPermissionState.PARTIAL) {
+            if (!_uiState.value.config.demoModeEnabled &&
+                (perm == HealthPermissionState.GRANTED || perm == HealthPermissionState.PARTIAL)
+            ) {
                 refreshHealthData(showStatusBanner = false)
             }
         }
     }
 
+    // ---- Onboarding & Permissions ----
+
     fun requestHealthPermissions() {
         scope.launch {
             val newState = healthDataSource.requestPermissions()
+            val connected = newState == HealthPermissionState.GRANTED || newState == HealthPermissionState.PARTIAL
+            if (connected) {
+                updateConfig { it.copy(hasCompletedOnboarding = true, demoModeEnabled = false) }
+            }
             _uiState.update {
                 it.copy(
                     permissionState = newState,
                     statusMessage = when (newState) {
                         HealthPermissionState.GRANTED -> "Connected to ${healthDataSource.platform.displayName}"
-                        HealthPermissionState.PARTIAL -> "Partial ${healthDataSource.platform.displayName} access granted"
-                        HealthPermissionState.NEEDS_INSTALL -> "Install or update Health Connect to sync live telemetry"
+                        HealthPermissionState.PARTIAL -> "Connected to ${healthDataSource.platform.displayName} (partial access)"
+                        HealthPermissionState.NEEDS_INSTALL -> "Install or update Health Connect to sync live data"
                         HealthPermissionState.UNAVAILABLE -> "${healthDataSource.platform.displayName} is unavailable on this device"
-                        HealthPermissionState.NOT_GRANTED -> "Permissions not granted — showing demo telemetry"
+                        HealthPermissionState.NOT_GRANTED -> "Permission not granted. You can try again or enable Demo Mode."
                     }
                 )
             }
-            if (newState == HealthPermissionState.GRANTED || newState == HealthPermissionState.PARTIAL) {
+            if (connected) {
                 refreshHealthData(showStatusBanner = false)
             }
+        }
+    }
+
+    fun startDemoModeFromOnboarding() {
+        updateConfig { it.copy(hasCompletedOnboarding = true, demoModeEnabled = true) }
+        refreshHealthData(showStatusBanner = false)
+    }
+
+    fun skipOnboardingToEmptyDashboard() {
+        updateConfig { it.copy(hasCompletedOnboarding = true, demoModeEnabled = false) }
+        refreshHealthData(showStatusBanner = false)
+    }
+
+    fun reopenOnboarding() {
+        updateConfig { it.copy(hasCompletedOnboarding = false, demoModeEnabled = false) }
+        _uiState.update { it.copy(selectedMetric = null, statusMessage = null) }
+    }
+
+    fun setDemoModeEnabled(enabled: Boolean) {
+        updateConfig { it.copy(demoModeEnabled = enabled, hasCompletedOnboarding = true) }
+        refreshHealthData(showStatusBanner = true)
+        val currentMetric = _uiState.value.selectedMetric
+        if (currentMetric != null) {
+            loadMetricHistory(currentMetric, _uiState.value.historyRange, _uiState.value.historyOffset)
         }
     }
 
@@ -119,24 +179,27 @@ class VitalDeckStateHolder(
             _uiState.update { it.copy(isRefreshing = true) }
             refreshCounter++
             val perm = healthDataSource.getPermissionState()
-            val liveSnapshot = if (perm == HealthPermissionState.GRANTED || perm == HealthPermissionState.PARTIAL) {
-                healthDataSource.readTodaySnapshot()
-            } else {
-                null
-            }
 
-            val finalSnapshot = when {
-                liveSnapshot != null -> liveSnapshot
-                _uiState.value.config.useDemoDataWhenEmpty ->
-                    SampleHealthDataProvider.createDemoSnapshot(healthDataSource.platform, refreshCounter)
-                else -> SampleHealthDataProvider.createDemoSnapshot(healthDataSource.platform, 0)
+            val finalSnapshot = if (_uiState.value.config.demoModeEnabled) {
+                SampleHealthDataProvider.createDemoSnapshot(healthDataSource.platform, refreshCounter)
+            } else {
+                val live = if (perm == HealthPermissionState.GRANTED || perm == HealthPermissionState.PARTIAL) {
+                    healthDataSource.readTodaySnapshot()
+                } else {
+                    null
+                }
+                live ?: emptyHealthSnapshot(
+                    platform = healthDataSource.platform,
+                    nowMillis = Clock.System.now().toEpochMilliseconds()
+                )
             }
 
             val message = if (showStatusBanner) {
-                if (liveSnapshot != null) {
-                    "Synced live metrics from ${healthDataSource.platform.displayName}"
-                } else {
-                    "Refreshed demo telemetry (connect ${healthDataSource.platform.displayName} for live data)"
+                when {
+                    _uiState.value.config.demoModeEnabled -> "Demo Mode active — showing sample telemetry"
+                    perm != HealthPermissionState.GRANTED && perm != HealthPermissionState.PARTIAL ->
+                        "Connect ${healthDataSource.platform.displayName} to sync live metrics"
+                    else -> "Synced latest data from ${healthDataSource.platform.displayName}"
                 }
             } else {
                 null
@@ -158,13 +221,87 @@ class VitalDeckStateHolder(
         _uiState.update { it.copy(statusMessage = null) }
     }
 
+    // ---- Metric Detail & Multi-Period History (Day / Week / Month / 6M / Year) ----
+
+    fun openMetricDetail(metric: WidgetType) {
+        val defaultRange = when (metric) {
+            WidgetType.HEART_RATE -> HistoryRange.DAY
+            else -> HistoryRange.WEEK
+        }
+        _uiState.update {
+            it.copy(
+                selectedMetric = metric,
+                historyRange = defaultRange,
+                historyOffset = 0,
+                historyData = null,
+                isHistoryLoading = true
+            )
+        }
+        loadMetricHistory(metric, defaultRange, 0)
+    }
+
+    fun closeMetricDetail() {
+        historyJob?.cancel()
+        _uiState.update {
+            it.copy(
+                selectedMetric = null,
+                historyData = null,
+                isHistoryLoading = false
+            )
+        }
+    }
+
+    fun selectHistoryRange(range: HistoryRange) {
+        val metric = _uiState.value.selectedMetric ?: return
+        _uiState.update { it.copy(historyRange = range, historyOffset = 0, isHistoryLoading = true) }
+        loadMetricHistory(metric, range, 0)
+    }
+
+    fun stepHistoryPeriod(delta: Int) {
+        val metric = _uiState.value.selectedMetric ?: return
+        val newOffset = (_uiState.value.historyOffset + delta).coerceAtMost(0)
+        if (newOffset == _uiState.value.historyOffset) return
+        _uiState.update { it.copy(historyOffset = newOffset, isHistoryLoading = true) }
+        loadMetricHistory(metric, _uiState.value.historyRange, newOffset)
+    }
+
+    fun jumpToCurrentHistoryPeriod() {
+        val metric = _uiState.value.selectedMetric ?: return
+        _uiState.update { it.copy(historyOffset = 0, isHistoryLoading = true) }
+        loadMetricHistory(metric, _uiState.value.historyRange, 0)
+    }
+
+    private fun loadMetricHistory(metric: WidgetType, range: HistoryRange, offset: Int) {
+        historyJob?.cancel()
+        historyJob = scope.launch {
+            val data = if (_uiState.value.config.demoModeEnabled) {
+                SampleHealthDataProvider.createDemoHistory(metric, range, offset)
+            } else {
+                healthDataSource.readMetricHistory(metric, range, offset)
+            }
+            _uiState.update { current ->
+                if (current.selectedMetric == metric &&
+                    current.historyRange == range &&
+                    current.historyOffset == offset
+                ) {
+                    current.copy(historyData = data, isHistoryLoading = false)
+                } else {
+                    current
+                }
+            }
+        }
+    }
+
     // ---- Visual Preset & Theme Customization ----
 
     fun applyVisualPreset(preset: VisualPreset, replaceTabs: Boolean) {
         updateConfig { current ->
             if (replaceTabs) {
                 PresetLayouts.forPreset(preset, currentThemeMode = current.themeMode)
-                    .copy(useDemoDataWhenEmpty = current.useDemoDataWhenEmpty)
+                    .copy(
+                        demoModeEnabled = current.demoModeEnabled,
+                        hasCompletedOnboarding = current.hasCompletedOnboarding
+                    )
             } else {
                 current.copy(
                     visualPreset = preset,
@@ -180,10 +317,6 @@ class VitalDeckStateHolder(
 
     fun setCompactSpacing(compact: Boolean) {
         updateConfig { it.copy(compactSpacing = compact) }
-    }
-
-    fun setUseDemoDataWhenEmpty(enabled: Boolean) {
-        updateConfig { it.copy(useDemoDataWhenEmpty = enabled) }
     }
 
     fun toggleEditMode(force: Boolean? = null) {
@@ -341,7 +474,11 @@ class VitalDeckStateHolder(
     }
 
     fun resetToDefaultLayout() {
-        val fresh = PresetLayouts.forPreset(_uiState.value.config.visualPreset)
+        val current = _uiState.value.config
+        val fresh = PresetLayouts.forPreset(current.visualPreset, current.themeMode).copy(
+            demoModeEnabled = current.demoModeEnabled,
+            hasCompletedOnboarding = current.hasCompletedOnboarding
+        )
         configStore.saveConfig(fresh)
         _uiState.update { it.copy(config = fresh, statusMessage = "Dashboard layout reset to preset defaults") }
     }

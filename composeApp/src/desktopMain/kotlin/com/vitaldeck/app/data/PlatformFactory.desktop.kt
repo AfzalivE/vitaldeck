@@ -18,6 +18,12 @@ private class DesktopDemoHealthDataSource : HealthDataSource {
     override suspend fun requestPermissions(): HealthPermissionState = HealthPermissionState.GRANTED
     override suspend fun readTodaySnapshot(): DailyHealthSnapshot =
         SampleHealthDataProvider.createDemoSnapshot(HealthPlatform.DEMO_SIMULATOR)
+    override suspend fun readMetricHistory(
+        metric: com.vitaldeck.app.domain.model.WidgetType,
+        range: com.vitaldeck.app.domain.model.HistoryRange,
+        periodOffset: Int
+    ): com.vitaldeck.app.domain.model.MetricHistoryData =
+        SampleHealthDataProvider.createDemoHistory(metric, range, periodOffset)
     override fun openPlatformHealthSettings() = Unit
 }
 

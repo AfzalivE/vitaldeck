@@ -482,4 +482,136 @@ class IosHealthKitDataSource : HealthDataSource {
             store.executeQuery(query)
         }
     }
+
+    override suspend fun readMetricHistory(
+        metric: com.vitaldeck.app.domain.model.WidgetType,
+        range: com.vitaldeck.app.domain.model.HistoryRange,
+        periodOffset: Int
+    ): com.vitaldeck.app.domain.model.MetricHistoryData? {
+        if (!HKHealthStore.isHealthDataAvailable()) return null
+        val calendar = NSCalendar.currentCalendar
+        val now = NSDate()
+        val startOfToday = calendar.startOfDayForDate(now)
+        val meta = MetricHistoryHelper.metaFor(metric)
+        val dayFmt = NSDateFormatter().apply { dateFormat = "MMM d, yyyy" }
+        val shortDayFmt = NSDateFormatter().apply { dateFormat = "EEE" }
+        val monthFmt = NSDateFormatter().apply { dateFormat = "MMM yyyy" }
+        val shortMonthFmt = NSDateFormatter().apply { dateFormat = "MMM" }
+
+        data class Bucket(val label: String, val detail: String, val start: NSDate, val end: NSDate)
+
+        val (title, buckets) = when (range) {
+            com.vitaldeck.app.domain.model.HistoryRange.DAY -> {
+                val targetStart = startOfToday.dateByAddingTimeInterval(periodOffset * 86400.0)
+                val list = (0 until 8).map { slot ->
+                    val s = targetStart.dateByAddingTimeInterval(slot * 3.0 * 3600.0)
+                    val e = s.dateByAddingTimeInterval(3.0 * 3600.0)
+                    val h = slot * 3
+                    val lbl = when {
+                        h == 0 -> "12a"
+                        h < 12 -> "${h}a"
+                        h == 12 -> "12p"
+                        else -> "${h - 12}p"
+                    }
+                    Bucket(lbl, "${dayFmt.stringFromDate(targetStart)} • $lbl", s, e)
+                }
+                dayFmt.stringFromDate(targetStart) to list
+            }
+
+            com.vitaldeck.app.domain.model.HistoryRange.WEEK -> {
+                val endDay = startOfToday.dateByAddingTimeInterval(periodOffset * 7.0 * 86400.0)
+                val startDay = endDay.dateByAddingTimeInterval(-6.0 * 86400.0)
+                val list = (0..6).map { i ->
+                    val s = startDay.dateByAddingTimeInterval(i * 86400.0)
+                    val e = s.dateByAddingTimeInterval(86400.0)
+                    Bucket(shortDayFmt.stringFromDate(s), dayFmt.stringFromDate(s), s, e)
+                }
+                "${dayFmt.stringFromDate(startDay)} – ${dayFmt.stringFromDate(endDay)}" to list
+            }
+
+            com.vitaldeck.app.domain.model.HistoryRange.MONTH -> {
+                val endDay = startOfToday.dateByAddingTimeInterval(periodOffset * 30.0 * 86400.0)
+                val startDay = endDay.dateByAddingTimeInterval(-29.0 * 86400.0)
+                val list = (0..29).map { i ->
+                    val s = startDay.dateByAddingTimeInterval(i * 86400.0)
+                    val e = s.dateByAddingTimeInterval(86400.0)
+                    val lbl = if (i == 0 || (i + 1) % 6 == 0 || i == 29) "${i + 1}" else ""
+                    Bucket(lbl, dayFmt.stringFromDate(s), s, e)
+                }
+                monthFmt.stringFromDate(endDay) to list
+            }
+
+            com.vitaldeck.app.domain.model.HistoryRange.SIX_MONTHS -> {
+                val endDay = startOfToday.dateByAddingTimeInterval(periodOffset * 180.0 * 86400.0)
+                val list = (5 downTo 0).map { offset ->
+                    val e = endDay.dateByAddingTimeInterval((1 - offset * 30.0) * 86400.0)
+                    val s = e.dateByAddingTimeInterval(-30.0 * 86400.0)
+                    Bucket(shortMonthFmt.stringFromDate(s), monthFmt.stringFromDate(s), s, e)
+                }
+                "${monthFmt.stringFromDate(list.first().start)} – ${monthFmt.stringFromDate(list.last().start)}" to list
+            }
+
+            com.vitaldeck.app.domain.model.HistoryRange.YEAR -> {
+                val endDay = startOfToday.dateByAddingTimeInterval(periodOffset * 365.0 * 86400.0)
+                val list = (11 downTo 0).map { offset ->
+                    val e = endDay.dateByAddingTimeInterval((1 - offset * 30.0) * 86400.0)
+                    val s = e.dateByAddingTimeInterval(-30.0 * 86400.0)
+                    Bucket(shortMonthFmt.stringFromDate(s).take(1), monthFmt.stringFromDate(s), s, e)
+                }
+                "${monthFmt.stringFromDate(list.first().start)} – ${monthFmt.stringFromDate(list.last().start)}" to list
+            }
+        }
+
+        val bpmUnit = HKUnit.countUnit().unitDividedByUnit(HKUnit.minuteUnit())
+        val msUnit = HKUnit.secondUnitWithMetricPrefix(HKMetricPrefixMilli)
+        val kgUnit = HKUnit.gramUnitWithMetricPrefix(HKMetricPrefixKilo)
+
+        val entries = buckets.map { b ->
+            val value = when (metric) {
+                com.vitaldeck.app.domain.model.WidgetType.STEPS_CARD ->
+                    queryCumulativeSum(HKQuantityTypeIdentifierStepCount, HKUnit.countUnit(), b.start, b.end)
+                com.vitaldeck.app.domain.model.WidgetType.ACTIVITY_RINGS ->
+                    queryCumulativeSum(HKQuantityTypeIdentifierActiveEnergyBurned, HKUnit.kilocalorieUnit(), b.start, b.end)
+                com.vitaldeck.app.domain.model.WidgetType.HEART_RATE -> {
+                    val s = queryQuantitySamples(HKQuantityTypeIdentifierHeartRate, bpmUnit, b.start, b.end, 100)
+                    if (s.isNotEmpty()) s.map { it.second }.average() else 0.0
+                }
+                com.vitaldeck.app.domain.model.WidgetType.HRV_STATUS -> {
+                    val s = queryQuantitySamples(HKQuantityTypeIdentifierHeartRateVariabilitySDNN, msUnit, b.start, b.end, 50)
+                    if (s.isNotEmpty()) s.map { it.second }.average() else 0.0
+                }
+                com.vitaldeck.app.domain.model.WidgetType.SLEEP_STAGES ->
+                    querySleepSummary(b.start, b.end).totalMinutes / 60.0
+                com.vitaldeck.app.domain.model.WidgetType.SPO2_RESPIRATION -> {
+                    val s = queryQuantitySamples(HKQuantityTypeIdentifierOxygenSaturation, HKUnit.percentUnit(), b.start, b.end, 20)
+                    if (s.isNotEmpty()) s.map { it.second * 100.0 }.average() else 0.0
+                }
+                com.vitaldeck.app.domain.model.WidgetType.BODY_COMPOSITION -> {
+                    val s = queryQuantitySamples(HKQuantityTypeIdentifierBodyMass, kgUnit, b.start, b.end, 10)
+                    s.lastOrNull()?.second ?: 0.0
+                }
+                com.vitaldeck.app.domain.model.WidgetType.RECENT_WORKOUTS ->
+                    queryRecentWorkouts(b.start, b.end).sumOf { it.durationMinutes }.toDouble()
+                else -> {
+                    val cals = queryCumulativeSum(HKQuantityTypeIdentifierActiveEnergyBurned, HKUnit.kilocalorieUnit(), b.start, b.end)
+                    if (cals > 0.0) (cals / 6.0).coerceIn(10.0, 100.0) else 0.0
+                }
+            }
+            com.vitaldeck.app.domain.model.HistoryEntry(
+                label = b.label,
+                detailLabel = b.detail,
+                value = value,
+                formattedValue = if (value > 0.0) meta.formatValue(value) else "--",
+                subtitle = if (value > 0.0) "Apple HealthKit" else ""
+            )
+        }
+
+        return MetricHistoryHelper.build(
+            metric = metric,
+            range = range,
+            periodOffset = periodOffset,
+            periodTitle = title,
+            buckets = entries
+        )
+    }
 }

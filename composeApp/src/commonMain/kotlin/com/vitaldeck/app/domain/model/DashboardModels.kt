@@ -166,6 +166,7 @@ data class DashboardConfig(
     val themeMode: ThemeMode = ThemeMode.DARK,
     val tabs: List<DashboardTab>,
     val activeTabId: String,
-    val useDemoDataWhenEmpty: Boolean = true,
+    val demoModeEnabled: Boolean = false,
+    val hasCompletedOnboarding: Boolean = false,
     val compactSpacing: Boolean = false
 )

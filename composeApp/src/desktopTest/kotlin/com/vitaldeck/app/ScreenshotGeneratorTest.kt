@@ -22,12 +22,16 @@ import com.vitaldeck.app.domain.model.GadgetbridgeFlavor
 import com.vitaldeck.app.domain.model.GadgetbridgeStatus
 import com.vitaldeck.app.domain.model.HealthPermissionState
 import com.vitaldeck.app.domain.model.HealthPlatform
+import com.vitaldeck.app.domain.model.HistoryRange
 import com.vitaldeck.app.domain.model.SyncLogEntry
 import com.vitaldeck.app.domain.model.ThemeMode
 import com.vitaldeck.app.domain.model.VisualPreset
+import com.vitaldeck.app.domain.model.WidgetType
 import com.vitaldeck.app.state.VitalDeckUiState
 import com.vitaldeck.app.ui.components.GadgetbridgeHubContent
 import com.vitaldeck.app.ui.screens.DashboardScreen
+import com.vitaldeck.app.ui.screens.MetricDetailScreen
+import com.vitaldeck.app.ui.screens.OnboardingScreen
 import com.vitaldeck.app.ui.theme.LocalVitalDeckTokens
 import com.vitaldeck.app.ui.theme.VitalDeckTheme
 import kotlinx.datetime.Clock
@@ -79,7 +83,7 @@ class ScreenshotGeneratorTest {
             selectedFlavor = GadgetbridgeFlavor.MAINLINE,
             isSyncing = false,
             lastSyncEpochMillis = now - 180_000L,
-            lastSyncMessage = "Activity sync finished — Health Connect metrics refreshed",
+            lastSyncMessage = "Wearable sync complete",
             devices = listOf(
                 GadgetbridgeDevice(
                     id = "d1",
@@ -101,14 +105,15 @@ class ScreenshotGeneratorTest {
             selectedDataTypes = GadgetbridgeDataType.defaultSet,
             autoSync = AutoSyncConfig(enabled = true, intervalMinutes = 60, refreshHealthAfterSync = true),
             logs = listOf(
-                SyncLogEntry(now - 180_000L, "ACTIVITY_SYNC_FINISH", "Wearable sync completed", true),
-                SyncLogEntry(now - 195_000L, "ACTIVITY_SYNC", "pkg=nodomain.freeyourgadget.gadgetbridge mask=0x000002E3", true),
-                SyncLogEntry(now - 3_600_000L, "BLUETOOTH_CONNECTED", "E4:5F:01:8B:9C:12", true)
+                SyncLogEntry(now - 180_000L, "Sync Complete", "Updated metrics from your wearable", true),
+                SyncLogEntry(now - 195_000L, "Wearable Sync", "Requested 6 metrics from Garmin Forerunner 265", true),
+                SyncLogEntry(now - 3_600_000L, "Wearable Connected", "Garmin Forerunner 265", true)
             )
         )
 
         // 1. Garmin Performance (Dark)
         val garminCfg = PresetLayouts.forPreset(VisualPreset.GARMIN_PERFORMANCE, ThemeMode.DARK)
+            .copy(hasCompletedOnboarding = true)
         renderPng(File(outDir, "01_garmin_performance_dark.png")) {
             VitalDeckTheme(garminCfg.visualPreset, garminCfg.themeMode, garminCfg.compactSpacing) {
                 DashboardScreen(
@@ -119,7 +124,7 @@ class ScreenshotGeneratorTest {
                         permissionState = HealthPermissionState.GRANTED
                     ),
                     gadgetbridgeStatus = gbStatus,
-                    onSelectTab = {}, onToggleEditMode = {}, onRefreshHealth = {},
+                    onSelectTab = {}, onToggleEditMode = {}, onRefreshHealth = {}, onWidgetClick = {},
                     onQuickSyncGadgetbridge = {}, onTriggerGadgetbridgeExport = {},
                     onOpenGadgetbridgeHub = {}, onOpenTabManager = {}, onOpenWidgetCatalog = {},
                     onOpenSettings = {}, onQuickSwitchPreset = {}, onMoveWidget = { _, _, _ -> },
@@ -131,6 +136,7 @@ class ScreenshotGeneratorTest {
 
         // 2. Apple Health Clean (Light)
         val appleCfg = PresetLayouts.forPreset(VisualPreset.APPLE_HEALTH_CLEAN, ThemeMode.LIGHT)
+            .copy(hasCompletedOnboarding = true)
         renderPng(File(outDir, "02_apple_health_clean_light.png")) {
             VitalDeckTheme(appleCfg.visualPreset, appleCfg.themeMode, appleCfg.compactSpacing) {
                 DashboardScreen(
@@ -141,7 +147,7 @@ class ScreenshotGeneratorTest {
                         permissionState = HealthPermissionState.GRANTED
                     ),
                     gadgetbridgeStatus = gbStatus,
-                    onSelectTab = {}, onToggleEditMode = {}, onRefreshHealth = {},
+                    onSelectTab = {}, onToggleEditMode = {}, onRefreshHealth = {}, onWidgetClick = {},
                     onQuickSyncGadgetbridge = {}, onTriggerGadgetbridgeExport = {},
                     onOpenGadgetbridgeHub = {}, onOpenTabManager = {}, onOpenWidgetCatalog = {},
                     onOpenSettings = {}, onQuickSwitchPreset = {}, onMoveWidget = { _, _, _ -> },
@@ -153,6 +159,7 @@ class ScreenshotGeneratorTest {
 
         // 3. Google Health Focus (Dark)
         val googleCfg = PresetLayouts.forPreset(VisualPreset.GOOGLE_HEALTH_FOCUS, ThemeMode.DARK)
+            .copy(hasCompletedOnboarding = true)
         renderPng(File(outDir, "03_google_health_focus_dark.png")) {
             VitalDeckTheme(googleCfg.visualPreset, googleCfg.themeMode, googleCfg.compactSpacing) {
                 DashboardScreen(
@@ -163,7 +170,7 @@ class ScreenshotGeneratorTest {
                         permissionState = HealthPermissionState.GRANTED
                     ),
                     gadgetbridgeStatus = gbStatus,
-                    onSelectTab = {}, onToggleEditMode = {}, onRefreshHealth = {},
+                    onSelectTab = {}, onToggleEditMode = {}, onRefreshHealth = {}, onWidgetClick = {},
                     onQuickSyncGadgetbridge = {}, onTriggerGadgetbridgeExport = {},
                     onOpenGadgetbridgeHub = {}, onOpenTabManager = {}, onOpenWidgetCatalog = {},
                     onOpenSettings = {}, onQuickSwitchPreset = {}, onMoveWidget = { _, _, _ -> },
@@ -185,7 +192,7 @@ class ScreenshotGeneratorTest {
                         isEditMode = true
                     ),
                     gadgetbridgeStatus = gbStatus,
-                    onSelectTab = {}, onToggleEditMode = {}, onRefreshHealth = {},
+                    onSelectTab = {}, onToggleEditMode = {}, onRefreshHealth = {}, onWidgetClick = {},
                     onQuickSyncGadgetbridge = {}, onTriggerGadgetbridgeExport = {},
                     onOpenGadgetbridgeHub = {}, onOpenTabManager = {}, onOpenWidgetCatalog = {},
                     onOpenSettings = {}, onQuickSwitchPreset = {}, onMoveWidget = { _, _, _ -> },
@@ -195,7 +202,7 @@ class ScreenshotGeneratorTest {
             }
         }
 
-        // 5. Gadgetbridge Sync Hub
+        // 5. Gadgetbridge Sync Hub (clean friendly copy)
         renderPng(File(outDir, "05_gadgetbridge_sync_hub.png")) {
             VitalDeckTheme(garminCfg.visualPreset, garminCfg.themeMode, garminCfg.compactSpacing) {
                 val tokens = LocalVitalDeckTokens.current
@@ -220,6 +227,49 @@ class ScreenshotGeneratorTest {
                         )
                     }
                 }
+            }
+        }
+
+        // 6. Fresh Install Onboarding Screen
+        renderPng(File(outDir, "06_onboarding_health_connect.png")) {
+            VitalDeckTheme(garminCfg.visualPreset, garminCfg.themeMode, garminCfg.compactSpacing) {
+                OnboardingScreen(
+                    platform = HealthPlatform.ANDROID_HEALTH_CONNECT,
+                    permissionState = HealthPermissionState.NOT_GRANTED,
+                    selectedPreset = VisualPreset.GARMIN_PERFORMANCE,
+                    isGadgetbridgeSupported = true,
+                    statusMessage = null,
+                    onSelectPreset = {},
+                    onConnectHealth = {},
+                    onOpenHealthSettings = {},
+                    onOpenGadgetbridgeSetup = {},
+                    onStartDemoMode = {},
+                    onSkipToEmptyDashboard = {}
+                )
+            }
+        }
+
+        // 7. Metric Detail & Multi-Period History (Steps - Year / Month / Week view)
+        val stepsHistory = SampleHealthDataProvider.createDemoHistory(
+            metric = WidgetType.STEPS_CARD,
+            range = HistoryRange.YEAR,
+            periodOffset = 0
+        )
+        renderPng(File(outDir, "07_metric_detail_history.png")) {
+            VitalDeckTheme(garminCfg.visualPreset, garminCfg.themeMode, garminCfg.compactSpacing) {
+                MetricDetailScreen(
+                    metric = WidgetType.STEPS_CARD,
+                    sourceLabel = "Health Connect",
+                    isDemoMode = false,
+                    range = HistoryRange.YEAR,
+                    periodOffset = 0,
+                    historyData = stepsHistory,
+                    isLoading = false,
+                    onBack = {},
+                    onSelectRange = {},
+                    onStepPeriod = {},
+                    onJumpToCurrent = {}
+                )
             }
         }
     }

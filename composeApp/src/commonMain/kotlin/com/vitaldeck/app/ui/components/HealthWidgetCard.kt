@@ -73,6 +73,7 @@ fun HealthWidgetCard(
     onMoveDown: () -> Unit,
     onCycleSize: () -> Unit,
     onRemove: () -> Unit,
+    onClick: () -> Unit,
     onTriggerGadgetbridgeSync: () -> Unit,
     onTriggerGadgetbridgeExport: () -> Unit,
     onOpenGadgetbridgeSheet: () -> Unit,
@@ -83,7 +84,15 @@ fun HealthWidgetCard(
     val borderWidth = if (isEditMode) 1.5.dp else tokens.cardBorderWidth
 
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (!isEditMode) {
+                    Modifier.clickable(onClick = onClick)
+                } else {
+                    Modifier
+                }
+            ),
         shape = RoundedCornerShape(tokens.cardCornerRadius),
         color = tokens.cardBackground,
         border = BorderStroke(borderWidth, borderColor)
@@ -901,9 +910,9 @@ private fun GadgetbridgeWidgetContent(
     val tokens = LocalVitalDeckTokens.current
     val now = Clock.System.now().toEpochMilliseconds()
     val detectedLabel = when {
-        !status.isSupportedPlatform -> "iOS HealthKit"
-        status.installedFlavors.isNotEmpty() -> status.selectedFlavor.displayName
-        else -> "Intent Ready"
+        !status.isSupportedPlatform -> "Apple HealthKit"
+        status.installedFlavors.isNotEmpty() -> "Ready"
+        else -> "Not Installed"
     }
 
     WidgetHeader(

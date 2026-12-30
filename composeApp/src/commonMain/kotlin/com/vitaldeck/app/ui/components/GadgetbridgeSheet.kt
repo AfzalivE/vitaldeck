@@ -202,14 +202,18 @@ fun GadgetbridgeHubContent(
                         }
                     }
                     Text(
-                        text = "Target package: ${status.selectedFlavor.packageName}",
+                        text = if (status.selectedFlavor in status.installedFlavors) {
+                            "${status.selectedFlavor.displayName} is installed and ready"
+                        } else {
+                            "${status.selectedFlavor.displayName} is not installed on this device"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = tokens.textMuted
                     )
                 }
             }
 
-            // RecordedDataTypes Bitflags
+            // Metrics to Sync
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = tokens.cardElevated,
@@ -221,9 +225,9 @@ fun GadgetbridgeHubContent(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Sync Data Types", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
+                        Text("Metrics to Sync", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
                         Text(
-                            text = GadgetbridgeDataType.toHexBitmask(status.selectedDataTypes),
+                            text = "${status.selectedDataTypes.size} selected",
                             style = MaterialTheme.typography.labelMedium,
                             color = tokens.accentPrimary
                         )
@@ -264,7 +268,7 @@ fun GadgetbridgeHubContent(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Background Auto-Sync", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
                             Text(
-                                "Periodic WorkManager broadcast to pull wearable data automatically",
+                                "Automatically sync wearable data on a schedule in the background",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = tokens.textSecondary
                             )
@@ -447,7 +451,7 @@ fun GadgetbridgeHubContent(
         // Sync Event Log
         if (status.logs.isNotEmpty()) {
             HorizontalDivider(color = tokens.cardBorder)
-            Text("Recent Intent Activity", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
+            Text("Recent Sync Activity", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
             val now = Clock.System.now().toEpochMilliseconds()
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 status.logs.take(8).forEach { log ->

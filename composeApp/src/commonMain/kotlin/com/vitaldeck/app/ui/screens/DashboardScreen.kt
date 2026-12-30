@@ -94,6 +94,7 @@ fun DashboardScreen(
     onSelectTab: (String) -> Unit,
     onToggleEditMode: () -> Unit,
     onRefreshHealth: () -> Unit,
+    onWidgetClick: (com.vitaldeck.app.domain.model.WidgetType) -> Unit,
     onQuickSyncGadgetbridge: () -> Unit,
     onTriggerGadgetbridgeExport: () -> Unit,
     onOpenGadgetbridgeHub: () -> Unit,
@@ -111,6 +112,8 @@ fun DashboardScreen(
     val activeTab = uiState.activeTab
     val visibleWidgets = activeTab.widgets.filter { it.visible }
     val packedRows = packWidgetsIntoRows(visibleWidgets)
+    val isHealthConnected = uiState.permissionState == HealthPermissionState.GRANTED ||
+        uiState.permissionState == HealthPermissionState.PARTIAL
 
     Column(
         modifier = Modifier
@@ -142,8 +145,12 @@ fun DashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     SourceBadgePill(
-                        label = if (uiState.snapshot.isDemoData) "Demo" else uiState.snapshot.sourcePlatform.displayName,
-                        isLive = !uiState.snapshot.isDemoData,
+                        label = when {
+                            uiState.config.demoModeEnabled -> "Demo Mode"
+                            isHealthConnected -> uiState.snapshot.sourcePlatform.displayName
+                            else -> "Not Connected"
+                        },
+                        isLive = !uiState.config.demoModeEnabled && isHealthConnected,
                         onClick = onOpenSettings
                     )
                     Text(
@@ -268,7 +275,10 @@ fun DashboardScreen(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                 )
             }
-        } else if (uiState.permissionState == HealthPermissionState.NOT_GRANTED && !uiState.isEditMode) {
+        } else if (uiState.permissionState == HealthPermissionState.NOT_GRANTED &&
+            !uiState.config.demoModeEnabled &&
+            !uiState.isEditMode
+        ) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -283,7 +293,7 @@ fun DashboardScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Showing demo telemetry. Connect ${uiState.snapshot.sourcePlatform.displayName} for live data.",
+                        text = "Connect ${uiState.snapshot.sourcePlatform.displayName} for live metrics, or enable Demo Mode in Settings.",
                         style = MaterialTheme.typography.bodySmall,
                         color = tokens.textSecondary,
                         modifier = Modifier.weight(1f),
@@ -444,6 +454,7 @@ fun DashboardScreen(
                                 onMoveDown = { onMoveWidget(activeTab.id, row.widget.id, 1) },
                                 onCycleSize = { onCycleWidgetSize(activeTab.id, row.widget.id) },
                                 onRemove = { onRemoveWidget(activeTab.id, row.widget.id) },
+                                onClick = { onWidgetClick(row.widget.type) },
                                 onTriggerGadgetbridgeSync = onQuickSyncGadgetbridge,
                                 onTriggerGadgetbridgeExport = onTriggerGadgetbridgeExport,
                                 onOpenGadgetbridgeSheet = onOpenGadgetbridgeHub
@@ -467,6 +478,7 @@ fun DashboardScreen(
                                     onMoveDown = { onMoveWidget(activeTab.id, row.left.id, 1) },
                                     onCycleSize = { onCycleWidgetSize(activeTab.id, row.left.id) },
                                     onRemove = { onRemoveWidget(activeTab.id, row.left.id) },
+                                    onClick = { onWidgetClick(row.left.type) },
                                     onTriggerGadgetbridgeSync = onQuickSyncGadgetbridge,
                                     onTriggerGadgetbridgeExport = onTriggerGadgetbridgeExport,
                                     onOpenGadgetbridgeSheet = onOpenGadgetbridgeHub,
@@ -486,6 +498,7 @@ fun DashboardScreen(
                                         onMoveDown = { onMoveWidget(activeTab.id, row.right.id, 1) },
                                         onCycleSize = { onCycleWidgetSize(activeTab.id, row.right.id) },
                                         onRemove = { onRemoveWidget(activeTab.id, row.right.id) },
+                                        onClick = { onWidgetClick(row.right.type) },
                                         onTriggerGadgetbridgeSync = onQuickSyncGadgetbridge,
                                         onTriggerGadgetbridgeExport = onTriggerGadgetbridgeExport,
                                         onOpenGadgetbridgeSheet = onOpenGadgetbridgeHub,

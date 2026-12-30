@@ -11,9 +11,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import com.vitaldeck.app.data.createPlatformServices
+import com.vitaldeck.app.domain.model.WidgetType
 import com.vitaldeck.app.state.VitalDeckStateHolder
 import com.vitaldeck.app.ui.components.GadgetbridgeHubContent
 import com.vitaldeck.app.ui.screens.DashboardScreen
+import com.vitaldeck.app.ui.screens.MetricDetailScreen
+import com.vitaldeck.app.ui.screens.OnboardingScreen
 import com.vitaldeck.app.ui.screens.SettingsAndSourcesContent
 import com.vitaldeck.app.ui.screens.TabManagerContent
 import com.vitaldeck.app.ui.screens.WidgetCatalogContent
@@ -52,26 +55,70 @@ fun VitalDeckApp() {
         compactSpacing = uiState.config.compactSpacing
     ) {
         val tokens = LocalVitalDeckTokens.current
+        val selectedMetric = uiState.selectedMetric
 
-        DashboardScreen(
-            uiState = uiState,
-            gadgetbridgeStatus = gadgetbridgeStatus,
-            onSelectTab = stateHolder::selectTab,
-            onToggleEditMode = { stateHolder.toggleEditMode() },
-            onRefreshHealth = { stateHolder.refreshHealthData(showStatusBanner = true) },
-            onQuickSyncGadgetbridge = { stateHolder.triggerGadgetbridgeSync(null) },
-            onTriggerGadgetbridgeExport = stateHolder::triggerGadgetbridgeDbExport,
-            onOpenGadgetbridgeHub = { activeSheet = ActiveSheet.GADGETBRIDGE },
-            onOpenTabManager = { activeSheet = ActiveSheet.TAB_MANAGER },
-            onOpenWidgetCatalog = { activeSheet = ActiveSheet.WIDGET_CATALOG },
-            onOpenSettings = { activeSheet = ActiveSheet.SETTINGS },
-            onQuickSwitchPreset = { preset -> stateHolder.applyVisualPreset(preset, replaceTabs = false) },
-            onMoveWidget = stateHolder::moveWidget,
-            onCycleWidgetSize = stateHolder::cycleWidgetSize,
-            onRemoveWidget = stateHolder::removeWidget,
-            onConnectHealth = stateHolder::requestHealthPermissions,
-            onDismissBanner = stateHolder::clearStatusMessage
-        )
+        when {
+            uiState.shouldShowOnboarding -> {
+                OnboardingScreen(
+                    platform = services.healthDataSource.platform,
+                    permissionState = uiState.permissionState,
+                    selectedPreset = uiState.config.visualPreset,
+                    isGadgetbridgeSupported = gadgetbridgeStatus.isSupportedPlatform,
+                    statusMessage = uiState.statusMessage,
+                    onSelectPreset = { preset -> stateHolder.applyVisualPreset(preset, replaceTabs = true) },
+                    onConnectHealth = stateHolder::requestHealthPermissions,
+                    onOpenHealthSettings = stateHolder::openPlatformHealthSettings,
+                    onOpenGadgetbridgeSetup = { activeSheet = ActiveSheet.GADGETBRIDGE },
+                    onStartDemoMode = stateHolder::startDemoModeFromOnboarding,
+                    onSkipToEmptyDashboard = stateHolder::skipOnboardingToEmptyDashboard
+                )
+            }
+
+            selectedMetric != null -> {
+                MetricDetailScreen(
+                    metric = selectedMetric,
+                    sourceLabel = services.healthDataSource.platform.displayName,
+                    isDemoMode = uiState.config.demoModeEnabled,
+                    range = uiState.historyRange,
+                    periodOffset = uiState.historyOffset,
+                    historyData = uiState.historyData,
+                    isLoading = uiState.isHistoryLoading,
+                    onBack = stateHolder::closeMetricDetail,
+                    onSelectRange = stateHolder::selectHistoryRange,
+                    onStepPeriod = stateHolder::stepHistoryPeriod,
+                    onJumpToCurrent = stateHolder::jumpToCurrentHistoryPeriod
+                )
+            }
+
+            else -> {
+                DashboardScreen(
+                    uiState = uiState,
+                    gadgetbridgeStatus = gadgetbridgeStatus,
+                    onSelectTab = stateHolder::selectTab,
+                    onToggleEditMode = { stateHolder.toggleEditMode() },
+                    onRefreshHealth = { stateHolder.refreshHealthData(showStatusBanner = true) },
+                    onWidgetClick = { widgetType ->
+                        if (widgetType == WidgetType.GADGETBRIDGE_SYNC) {
+                            activeSheet = ActiveSheet.GADGETBRIDGE
+                        } else {
+                            stateHolder.openMetricDetail(widgetType)
+                        }
+                    },
+                    onQuickSyncGadgetbridge = { stateHolder.triggerGadgetbridgeSync(null) },
+                    onTriggerGadgetbridgeExport = stateHolder::triggerGadgetbridgeDbExport,
+                    onOpenGadgetbridgeHub = { activeSheet = ActiveSheet.GADGETBRIDGE },
+                    onOpenTabManager = { activeSheet = ActiveSheet.TAB_MANAGER },
+                    onOpenWidgetCatalog = { activeSheet = ActiveSheet.WIDGET_CATALOG },
+                    onOpenSettings = { activeSheet = ActiveSheet.SETTINGS },
+                    onQuickSwitchPreset = { preset -> stateHolder.applyVisualPreset(preset, replaceTabs = false) },
+                    onMoveWidget = stateHolder::moveWidget,
+                    onCycleWidgetSize = stateHolder::cycleWidgetSize,
+                    onRemoveWidget = stateHolder::removeWidget,
+                    onConnectHealth = stateHolder::requestHealthPermissions,
+                    onDismissBanner = stateHolder::clearStatusMessage
+                )
+            }
+        }
 
         if (activeSheet != ActiveSheet.NONE) {
             val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -126,9 +173,13 @@ fun VitalDeckApp() {
                         onApplyPreset = stateHolder::applyVisualPreset,
                         onSelectThemeMode = stateHolder::setThemeMode,
                         onToggleCompactSpacing = stateHolder::setCompactSpacing,
-                        onToggleDemoFallback = stateHolder::setUseDemoDataWhenEmpty,
+                        onToggleDemoMode = stateHolder::setDemoModeEnabled,
                         onRequestHealthPermissions = stateHolder::requestHealthPermissions,
                         onOpenPlatformHealthSettings = stateHolder::openPlatformHealthSettings,
+                        onReopenOnboarding = {
+                            activeSheet = ActiveSheet.NONE
+                            stateHolder.reopenOnboarding()
+                        },
                         onOpenGadgetbridgeHub = { activeSheet = ActiveSheet.GADGETBRIDGE },
                         onResetLayout = stateHolder::resetToDefaultLayout
                     )

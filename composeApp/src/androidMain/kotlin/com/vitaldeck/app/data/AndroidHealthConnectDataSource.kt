@@ -26,16 +26,21 @@ import androidx.health.connect.client.time.TimeRangeFilter
 import com.vitaldeck.app.domain.model.DailyHealthSnapshot
 import com.vitaldeck.app.domain.model.HealthPermissionState
 import com.vitaldeck.app.domain.model.HealthPlatform
+import com.vitaldeck.app.domain.model.HistoryEntry
+import com.vitaldeck.app.domain.model.HistoryRange
+import com.vitaldeck.app.domain.model.MetricHistoryData
 import com.vitaldeck.app.domain.model.SleepStageSegment
 import com.vitaldeck.app.domain.model.SleepStageType
 import com.vitaldeck.app.domain.model.SleepSummary
 import com.vitaldeck.app.domain.model.TrendPoint
+import com.vitaldeck.app.domain.model.WidgetType
 import com.vitaldeck.app.domain.model.WorkoutSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
@@ -462,5 +467,256 @@ class AndroidHealthConnectDataSource(
         ExerciseSessionRecord.EXERCISE_TYPE_YOGA -> "Yoga"
         ExerciseSessionRecord.EXERCISE_TYPE_HIGH_INTENSITY_INTERVAL_TRAINING -> "HIIT"
         else -> "Workout"
+    }
+
+    override suspend fun readMetricHistory(
+        metric: WidgetType,
+        range: HistoryRange,
+        periodOffset: Int
+    ): MetricHistoryData? = withContext(Dispatchers.IO) {
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        val dayFmt = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault())
+        val shortDayRangeFmt = DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())
+        val monthYearFmt = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())
+        val shortMonthYearFmt = DateTimeFormatter.ofPattern("MMM yyyy", Locale.getDefault())
+        val meta = MetricHistoryHelper.metaFor(metric)
+
+        data class Bucket(val label: String, val detail: String, val start: Instant, val end: Instant)
+
+        val (title, buckets) = when (range) {
+            HistoryRange.DAY -> {
+                val targetDay = today.plusDays(periodOffset.toLong())
+                val dayStart = targetDay.atStartOfDay(zone).toInstant()
+                val list = (0 until 8).map { slot ->
+                    val s = dayStart.plus(Duration.ofHours(slot * 3L))
+                    val e = s.plus(Duration.ofHours(3L))
+                    val h = slot * 3
+                    val lbl = when {
+                        h == 0 -> "12a"
+                        h < 12 -> "${h}a"
+                        h == 12 -> "12p"
+                        else -> "${h - 12}p"
+                    }
+                    Bucket(lbl, "${targetDay.format(dayFmt)} • $lbl", s, e)
+                }
+                targetDay.format(dayFmt) to list
+            }
+
+            HistoryRange.WEEK -> {
+                val endDay = today.plusDays(periodOffset * 7L)
+                val startDay = endDay.minusDays(6)
+                val list = (0..6).map { offset ->
+                    val d = startDay.plusDays(offset.toLong())
+                    val lbl = d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())
+                    Bucket(
+                        label = lbl,
+                        detail = d.format(dayFmt),
+                        start = d.atStartOfDay(zone).toInstant(),
+                        end = d.plusDays(1).atStartOfDay(zone).toInstant()
+                    )
+                }
+                "${startDay.format(shortDayRangeFmt)} – ${endDay.format(dayFmt)}" to list
+            }
+
+            HistoryRange.MONTH -> {
+                val ym = YearMonth.from(today).plusMonths(periodOffset.toLong())
+                val daysInMonth = ym.lengthOfMonth()
+                val list = (1..daysInMonth).map { day ->
+                    val d = ym.atDay(day)
+                    val lbl = if (day == 1 || day % 5 == 0 || day == daysInMonth) "$day" else ""
+                    Bucket(
+                        label = lbl,
+                        detail = d.format(dayFmt),
+                        start = d.atStartOfDay(zone).toInstant(),
+                        end = d.plusDays(1).atStartOfDay(zone).toInstant()
+                    )
+                }
+                ym.format(monthYearFmt) to list
+            }
+
+            HistoryRange.SIX_MONTHS -> {
+                val endYm = YearMonth.from(today).plusMonths(periodOffset * 6L)
+                val startYm = endYm.minusMonths(5)
+                val list = (0..5).map { idx ->
+                    val ym = startYm.plusMonths(idx.toLong())
+                    Bucket(
+                        label = ym.month.getDisplayName(TextStyle.SHORT, Locale.getDefault()),
+                        detail = ym.format(monthYearFmt),
+                        start = ym.atDay(1).atStartOfDay(zone).toInstant(),
+                        end = ym.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant()
+                    )
+                }
+                "${startYm.format(shortMonthYearFmt)} – ${endYm.format(shortMonthYearFmt)}" to list
+            }
+
+            HistoryRange.YEAR -> {
+                val targetYear = today.year + periodOffset
+                val list = (1..12).map { m ->
+                    val ym = YearMonth.of(targetYear, m)
+                    Bucket(
+                        label = ym.month.getDisplayName(TextStyle.SHORT, Locale.getDefault()).take(1),
+                        detail = ym.format(monthYearFmt),
+                        start = ym.atDay(1).atStartOfDay(zone).toInstant(),
+                        end = ym.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant()
+                    )
+                }
+                "$targetYear" to list
+            }
+        }
+
+        val client = getClientOrNull()
+        val granted = if (client != null) {
+            runCatching { client.permissionController.getGrantedPermissions() }.getOrDefault(emptySet())
+        } else {
+            emptySet()
+        }
+
+        if (client == null || granted.none { it in REQUIRED_PERMISSIONS }) {
+            return@withContext MetricHistoryHelper.build(
+                metric = metric,
+                range = range,
+                periodOffset = periodOffset,
+                periodTitle = title,
+                buckets = buckets.map { HistoryEntry(it.label, it.detail, 0.0, "--") }
+            )
+        }
+
+        val overallStart = buckets.first().start
+        val overallEnd = buckets.last().end
+        val overallFilter = TimeRangeFilter.between(overallStart, overallEnd)
+
+        // Pre-fetch record-based metrics once across the entire period for snappy rendering
+        val hrRecords by lazy { emptyList<HeartRateRecord>() }
+        val entries: List<HistoryEntry> = when (metric) {
+            WidgetType.STEPS_CARD -> buckets.map { b ->
+                val v = safeAggregateLong(client, StepsRecord.COUNT_TOTAL, TimeRangeFilter.between(b.start, b.end))
+                    ?.toDouble() ?: 0.0
+                HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "Health Connect" else "")
+            }
+
+            WidgetType.ACTIVITY_RINGS -> buckets.map { b ->
+                val v = safeAggregateEnergyKcal(client, ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL, TimeRangeFilter.between(b.start, b.end))
+                    .toDouble()
+                HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "Active energy" else "")
+            }
+
+            WidgetType.HEART_RATE -> {
+                val samples = safeReadRecords(client, HeartRateRecord::class.java, overallFilter)
+                    .flatMap { it.samples }
+                buckets.map { b ->
+                    val inBucket = samples.filter { !it.time.isBefore(b.start) && it.time.isBefore(b.end) }
+                    val v = if (inBucket.isNotEmpty()) inBucket.map { it.beatsPerMinute.toDouble() }.average() else 0.0
+                    val sub = if (inBucket.isNotEmpty()) {
+                        "Min ${inBucket.minOf { it.beatsPerMinute }} • Max ${inBucket.maxOf { it.beatsPerMinute }} bpm"
+                    } else ""
+                    HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", sub)
+                }
+            }
+
+            WidgetType.HRV_STATUS -> {
+                val records = safeReadRecords(client, HeartRateVariabilityRmssdRecord::class.java, overallFilter)
+                buckets.map { b ->
+                    val inBucket = records.filter { !it.time.isBefore(b.start) && it.time.isBefore(b.end) }
+                    val v = if (inBucket.isNotEmpty()) inBucket.map { it.heartRateVariabilityMillis }.average() else 0.0
+                    HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "${inBucket.size} readings" else "")
+                }
+            }
+
+            WidgetType.SLEEP_STAGES -> {
+                val records = safeReadRecords(
+                    client,
+                    SleepSessionRecord::class.java,
+                    TimeRangeFilter.between(overallStart.minus(Duration.ofHours(10)), overallEnd)
+                )
+                buckets.map { b ->
+                    val inBucket = records.filter { !it.endTime.isBefore(b.start) && it.endTime.isBefore(b.end) }
+                    val avgHours = if (inBucket.isNotEmpty()) {
+                        inBucket.map { Duration.between(it.startTime, it.endTime).toMinutes() / 60.0 }.average()
+                    } else 0.0
+                    val sub = if (inBucket.isNotEmpty()) "${inBucket.size} session(s)" else ""
+                    HistoryEntry(b.label, b.detail, avgHours, if (avgHours > 0) meta.formatValue(avgHours) else "--", sub)
+                }
+            }
+
+            WidgetType.SPO2_RESPIRATION -> {
+                val records = safeReadRecords(client, OxygenSaturationRecord::class.java, overallFilter)
+                buckets.map { b ->
+                    val inBucket = records.filter { !it.time.isBefore(b.start) && it.time.isBefore(b.end) }
+                    val v = if (inBucket.isNotEmpty()) inBucket.map { it.percentage.value }.average() else 0.0
+                    HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "Blood oxygen" else "")
+                }
+            }
+
+            WidgetType.BODY_COMPOSITION -> {
+                val records = safeReadRecords(client, WeightRecord::class.java, overallFilter)
+                buckets.map { b ->
+                    val inBucket = records.filter { !it.time.isBefore(b.start) && it.time.isBefore(b.end) }
+                    val v = inBucket.lastOrNull()?.weight?.inKilograms ?: 0.0
+                    HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "Body weight" else "")
+                }
+            }
+
+            WidgetType.RECENT_WORKOUTS -> {
+                val records = safeReadRecords(client, ExerciseSessionRecord::class.java, overallFilter)
+                buckets.map { b ->
+                    val inBucket = records.filter { !it.startTime.isBefore(b.start) && it.startTime.isBefore(b.end) }
+                    val mins = inBucket.sumOf { Duration.between(it.startTime, it.endTime).toMinutes().toInt() }.toDouble()
+                    val sub = if (inBucket.isNotEmpty()) {
+                        inBucket.joinToString(", ") { it.title?.takeIf(String::isNotBlank) ?: mapExerciseType(it.exerciseType) }
+                    } else ""
+                    HistoryEntry(b.label, b.detail, mins, if (mins > 0) meta.formatValue(mins) else "--", sub)
+                }
+            }
+
+            WidgetType.CARDIO_LOAD -> {
+                val workouts = safeReadRecords(client, ExerciseSessionRecord::class.java, overallFilter)
+                buckets.map { b ->
+                    val inBucket = workouts.filter { !it.startTime.isBefore(b.start) && it.startTime.isBefore(b.end) }
+                    val workoutMins = inBucket.sumOf { Duration.between(it.startTime, it.endTime).toMinutes().toInt() }
+                    val steps = safeAggregateLong(client, StepsRecord.COUNT_TOTAL, TimeRangeFilter.between(b.start, b.end)) ?: 0L
+                    val load = if (workoutMins > 0 || steps > 0) {
+                        (workoutMins * 1.4 + steps / 180.0).coerceIn(5.0, 260.0)
+                    } else 0.0
+                    HistoryEntry(b.label, b.detail, load, if (load > 0) meta.formatValue(load) else "--", if (load > 0) "Cardio load" else "")
+                }
+            }
+
+            else -> {
+                // Readiness, Body Battery, Stress derived from HRV & Sleep in the window
+                val hrvRecords = safeReadRecords(client, HeartRateVariabilityRmssdRecord::class.java, overallFilter)
+                val sleepRecords = safeReadRecords(
+                    client,
+                    SleepSessionRecord::class.java,
+                    TimeRangeFilter.between(overallStart.minus(Duration.ofHours(10)), overallEnd)
+                )
+                buckets.map { b ->
+                    val hrvList = hrvRecords.filter { !it.time.isBefore(b.start) && it.time.isBefore(b.end) }
+                    val sleepList = sleepRecords.filter { !it.endTime.isBefore(b.start) && it.endTime.isBefore(b.end) }
+                    val v = if (hrvList.isNotEmpty() || sleepList.isNotEmpty()) {
+                        val avgHrv = if (hrvList.isNotEmpty()) hrvList.map { it.heartRateVariabilityMillis }.average() else 55.0
+                        val avgSleepH = if (sleepList.isNotEmpty()) {
+                            sleepList.map { Duration.between(it.startTime, it.endTime).toMinutes() / 60.0 }.average()
+                        } else 7.0
+                        when (metric) {
+                            WidgetType.STRESS_LEVEL -> (65.0 - avgHrv * 0.45).coerceIn(12.0, 88.0)
+                            WidgetType.BODY_BATTERY -> (35.0 + avgSleepH * 6.5 + avgHrv * 0.15).coerceIn(15.0, 100.0)
+                            else -> (30.0 + avgSleepH * 5.2 + avgHrv * 0.35).coerceIn(20.0, 100.0)
+                        }
+                    } else 0.0
+                    HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "Derived from Health Connect" else "")
+                }
+            }
+        }
+        @Suppress("UNUSED_EXPRESSION")
+        hrRecords
+
+        MetricHistoryHelper.build(
+            metric = metric,
+            range = range,
+            periodOffset = periodOffset,
+            periodTitle = title,
+            buckets = entries
+        )
     }
 }
