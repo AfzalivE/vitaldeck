@@ -52,6 +52,7 @@ class FallbackAiCoachEngine(
         )
         val formatted = buildString {
             appendLine("HEADLINE: ${brief.headline}")
+            appendLine("SO_FAR: ${brief.daySoFarInsight}")
             appendLine("TODAY: ${brief.todayStrategy}")
             appendLine("SLEEP: ${brief.sleepInsight}")
             appendLine("RECOVERY: ${brief.recoveryInsight}")

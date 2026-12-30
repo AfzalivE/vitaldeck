@@ -11,6 +11,7 @@ import com.vitaldeck.app.domain.model.SignalSeverity
 import com.vitaldeck.app.domain.model.hasAnyTelemetry
 import com.vitaldeck.app.ui.components.FormatUtils
 import kotlinx.datetime.Clock
+import kotlinx.datetime.toLocalDateTime
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -232,6 +233,45 @@ object HealthPatternAnalyzer {
             )
         }
 
+        val nowInstant = Clock.System.now()
+        val localNow = nowInstant.toLocalDateTime(kotlinx.datetime.TimeZone.currentSystemDefault())
+        val currentHour = localNow.hour
+        val currentMin = localNow.minute
+        val hour12 = when {
+            currentHour == 0 -> 12
+            currentHour > 12 -> currentHour - 12
+            else -> currentHour
+        }
+        val amPm = if (currentHour < 12) "AM" else "PM"
+        val currentTimeLabel = "$hour12:${currentMin.toString().padStart(2, '0')} $amPm"
+
+        // Waking day progress from 6:00 AM (0%) to 10:00 PM (100%)
+        val hoursSinceSix = ((currentHour - 6) + (currentMin / 60.0)).coerceIn(0.5, 16.0)
+        val dayProgressFrac = (hoursSinceSix / 16.0).coerceIn(0.05, 1.0)
+        val dayProgressPct = (dayProgressFrac * 100.0).roundToInt().coerceIn(5, 100)
+
+        val expectedStepsByNow = (snapshot.stepGoal * dayProgressFrac).roundToInt().coerceAtLeast(300)
+        val stepPaceDelta = snapshot.steps - expectedStepsByNow
+        val stepPaceLabel = when {
+            stepPaceDelta >= 1200 -> "+${FormatUtils.formatIntWithCommas(stepPaceDelta)} ahead"
+            stepPaceDelta <= -1200 -> "${FormatUtils.formatIntWithCommas(stepPaceDelta)} behind"
+            else -> "On pace"
+        }
+
+        // Expected remaining Body Battery at this hour vs actual current reserve
+        val expectedBatteryFloor = (92 - (dayProgressFrac * 58.0)).roundToInt().coerceIn(25, 88)
+        val batteryMargin = insights.bodyBatteryCurrent - expectedBatteryFloor
+
+        val daySoFarStatus = when {
+            currentHour >= 20 -> "Evening Wind-Down"
+            batteryMargin <= -15 || snapshot.stressAverage >= 55 -> "High Drain • Pace Yourself"
+            stepPaceDelta >= 1200 && batteryMargin >= 0 -> "Ahead of Pace • Strong Reserves"
+            currentHour >= 13 && snapshot.steps < (snapshot.stepGoal * 0.30) && insights.readinessScore >= 65 ->
+                "Movement Window Open"
+            insights.cardioLoadToday > insights.cardioLoadTargetMax -> "Load Cap Reached • Recover"
+            else -> "Steady & On Track"
+        }
+
         val dayArchetype = when {
             signals.any { it.id == "sig_cardio_resp_drift" } -> "Immune & Recovery Shield Day"
             signals.any { it.id == "sig_acwr_spike" } && insights.readinessScore < 72 -> "Deload & Aerobic Flush Day"
@@ -245,6 +285,11 @@ object HealthPatternAnalyzer {
             insights = insights,
             memory = memory,
             dayArchetype = dayArchetype,
+            currentTimeLabel = currentTimeLabel,
+            dayProgressPct = dayProgressPct,
+            expectedStepsByNow = expectedStepsByNow,
+            stepPaceLabel = stepPaceLabel,
+            daySoFarStatus = daySoFarStatus,
             acwr = acwr,
             deepPct = deepPct,
             remPct = remPct,
@@ -262,7 +307,11 @@ object HealthPatternAnalyzer {
             remPercent = remPct,
             hrvDeltaPercent = hrvDeltaPct,
             signals = signals,
-            promptContextDigest = digest
+            promptContextDigest = digest,
+            currentTimeLabel = currentTimeLabel,
+            dayProgressPercent = dayProgressPct,
+            daySoFarStatus = daySoFarStatus,
+            daySoFarStepPaceLabel = stepPaceLabel
         )
     }
 
@@ -271,6 +320,11 @@ object HealthPatternAnalyzer {
         insights: DerivedInsights,
         memory: AiCoachMemory,
         dayArchetype: String,
+        currentTimeLabel: String,
+        dayProgressPct: Int,
+        expectedStepsByNow: Int,
+        stepPaceLabel: String,
+        daySoFarStatus: String,
         acwr: Double?,
         deepPct: Int,
         remPct: Int,
@@ -278,10 +332,11 @@ object HealthPatternAnalyzer {
         sleepDebt: Int,
         signals: List<PatternSignal>
     ): String = buildString {
-        appendLine("USER TELEMETRY (${snapshot.dateLabel}, source: ${snapshot.sourcePlatform.displayName}):")
-        appendLine("- Readiness: ${insights.readinessScore}/100 (${insights.readinessLabel}) | Body Battery: ${insights.bodyBatteryCurrent}/100 (peak ${insights.bodyBatteryPeak}, drain -${insights.bodyBatteryDrain})")
+        appendLine("USER TELEMETRY (${snapshot.dateLabel} at $currentTimeLabel, ${dayProgressPct}% through waking day, source: ${snapshot.sourcePlatform.displayName}):")
+        appendLine("- Intraday Check-In So Far: $daySoFarStatus | Steps ${snapshot.steps} vs ~$expectedStepsByNow expected by $currentTimeLabel ($stepPaceLabel) | Battery ${insights.bodyBatteryCurrent}/100 (drain -${insights.bodyBatteryDrain}) | Stress ${snapshot.stressAverage}/100 | Current HR ${snapshot.currentHeartRateBpm} bpm vs RHR ${snapshot.restingHeartRateBpm} bpm")
+        appendLine("- Readiness: ${insights.readinessScore}/100 (${insights.readinessLabel}) | Body Battery Peak: ${insights.bodyBatteryPeak}")
         appendLine("- Sleep: ${FormatUtils.formatDurationMinutes(snapshot.sleepSummary.totalMinutes)} (${snapshot.sleepSummary.bedtimeLabel} to ${snapshot.sleepSummary.wakeLabel}), Eff ${snapshot.sleepSummary.efficiencyPercent}%, Deep $deepPct%, REM $remPct%, Awake ${snapshot.sleepSummary.awakeMinutes}m, Sleep debt vs 7h45m: ${sleepDebt}m")
-        appendLine("- Autonomics: HRV ${FormatUtils.formatOneDecimal(snapshot.hrvMs)}ms vs baseline ${FormatUtils.formatOneDecimal(snapshot.hrvBaselineMs)}ms (${if (hrvDeltaPct >= 0) "+" else ""}${FormatUtils.formatOneDecimal(hrvDeltaPct)}%), RHR ${snapshot.restingHeartRateBpm} bpm, Current HR ${snapshot.currentHeartRateBpm} bpm (range ${snapshot.minHeartRateBpm}-${snapshot.maxHeartRateBpm}), Stress avg ${snapshot.stressAverage}/100")
+        appendLine("- Autonomics: HRV ${FormatUtils.formatOneDecimal(snapshot.hrvMs)}ms vs baseline ${FormatUtils.formatOneDecimal(snapshot.hrvBaselineMs)}ms (${if (hrvDeltaPct >= 0) "+" else ""}${FormatUtils.formatOneDecimal(hrvDeltaPct)}%), RHR ${snapshot.restingHeartRateBpm} bpm, HR range ${snapshot.minHeartRateBpm}-${snapshot.maxHeartRateBpm}")
         appendLine("- Vitals: SpO2 ${FormatUtils.formatOneDecimal(snapshot.spo2Percent)}%, Resp ${FormatUtils.formatOneDecimal(snapshot.respiratoryRateBrpm)}/min, VO2Max ${FormatUtils.formatOneDecimal(snapshot.vo2Max)}")
         appendLine("- Activity & Load: Steps ${snapshot.steps}/${snapshot.stepGoal} (${FormatUtils.formatOneDecimal(snapshot.distanceKm)}km), Active ${snapshot.activeCaloriesKcal} kcal / ${snapshot.activeMinutes}m, Cardio Load ${insights.cardioLoadToday} (target ${insights.cardioLoadTargetMin}-${insights.cardioLoadTargetMax}, ${insights.cardioLoadStatus}), ACWR=${acwr?.let { FormatUtils.formatOneDecimal(it) } ?: "n/a"}")
         if (snapshot.recentWorkouts.isNotEmpty()) {
@@ -325,6 +380,7 @@ object HealthPatternAnalyzer {
                 sleepInsight = "Waiting for overnight sleep sessions and stage ratios.",
                 recoveryInsight = "Waiting for HRV and resting heart rate baseline readings.",
                 workoutInsight = "Waiting for recent workout sessions and cardio load history.",
+                daySoFarInsight = "Once today's metrics sync, I'll track your live energy burn rate, stress load, and movement pacing relative to the time of day.",
                 engineUsed = engineLabel,
                 generatedAtMillis = now
             )
@@ -337,6 +393,22 @@ object HealthPatternAnalyzer {
         val sleepSig = report.signals.firstOrNull { it.category == PatternCategory.SLEEP }
         val recSig = report.signals.firstOrNull { it.category == PatternCategory.RECOVERY }
         val workSig = report.signals.firstOrNull { it.category == PatternCategory.WORKOUT }
+
+        val hrElevation = (snapshot.currentHeartRateBpm - snapshot.restingHeartRateBpm).coerceAtLeast(0)
+        val daySoFarText = when (report.daySoFarStatus) {
+            "High Drain • Pace Yourself" ->
+                "By ${report.currentTimeLabel}, energy drain (-${insights.bodyBatteryDrain} pts, Body Battery ${insights.bodyBatteryCurrent}/100) and daytime stress (${snapshot.stressAverage}/100) are running steeper than ideal. Insert a 10–15m parasympathetic reset (slow exhale breathing + water) before your next demand block so evening recovery isn't compromised."
+            "Ahead of Pace • Strong Reserves" ->
+                "Strong execution so far at ${report.currentTimeLabel}: ${FormatUtils.formatIntWithCommas(snapshot.steps)} steps (${report.daySoFarStepPaceLabel}) while preserving ${insights.bodyBatteryCurrent}/100 Body Battery and calm stress (${snapshot.stressAverage}/100). Keep HR below heavy sympathetic drift this evening to bank tonight's Deep sleep."
+            "Movement Window Open" ->
+                "At ${report.currentTimeLabel} (${report.dayProgressPercent}% through the day), autonomic reserves are largely unspent (Battery ${insights.bodyBatteryCurrent}/100, steps ${FormatUtils.formatIntWithCommas(snapshot.steps)} — ${report.daySoFarStepPaceLabel}). A 20–35m brisk walk or aerobic session before evening will raise sleep pressure without overloading stress."
+            "Load Cap Reached • Recover" ->
+                "You've already crossed your daily cardio load ceiling (${insights.cardioLoadToday} vs ${insights.cardioLoadTargetMax} target) by ${report.currentTimeLabel}. Shift the rest of the day to hydration, protein refuel, and light Zone 1 movement so HRV rebounds overnight."
+            "Evening Wind-Down" ->
+                "Wrapping up at ${report.currentTimeLabel} with ${FormatUtils.formatIntWithCommas(snapshot.steps)} steps, ${insights.bodyBatteryCurrent}/100 Battery remaining, and HR ${snapshot.currentHeartRateBpm} bpm (+${hrElevation} over RHR). Dim lights and finish heavy meals now to unlock early-night Slow-Wave sleep."
+            else ->
+                "Tracking cleanly at ${report.currentTimeLabel}: ${FormatUtils.formatIntWithCommas(snapshot.steps)} steps (${report.daySoFarStepPaceLabel}), Body Battery ${insights.bodyBatteryCurrent}/100 (-${insights.bodyBatteryDrain} drain), and stress ${snapshot.stressAverage}/100 (HR ${snapshot.currentHeartRateBpm} bpm). Stay steady and front-load any remaining intense work earlier rather than late tonight."
+        }
 
         val todayPlan = when (report.dayArchetype) {
             "Prime Performance Window" ->
@@ -360,6 +432,7 @@ object HealthPatternAnalyzer {
                 ?: "HRV is ${FormatUtils.formatOneDecimal(snapshot.hrvMs)} ms (${if (report.hrvDeltaPercent >= 0) "+" else ""}${FormatUtils.formatOneDecimal(report.hrvDeltaPercent)}% vs baseline) with resting HR ${snapshot.restingHeartRateBpm} bpm and stress ${snapshot.stressAverage}/100 — indicating steady autonomic equilibrium.",
             workoutInsight = workSig?.insight
                 ?: "Cardio load stands at ${insights.cardioLoadToday} (${insights.cardioLoadStatus}, target ${insights.cardioLoadTargetMin}–${insights.cardioLoadTargetMax}). Pair today's session with protein + hydration within 45 minutes to stabilize evening HRV.",
+            daySoFarInsight = daySoFarText,
             engineUsed = engineLabel,
             generatedAtMillis = now
         )
@@ -379,6 +452,10 @@ object HealthPatternAnalyzer {
         val hasFeedbackIntent = listOf("sore", "tired", "sick", "busy", "only have", "prefer", "goal", "race", "marathon", "shift", "flight", "alcohol", "injured", "knee", "back", "easier", "harder", "remember").any { lower.contains(it) }
 
         val coreAdvice = when {
+            lower.contains("so far") || lower.contains("going") || lower.contains("right now") || lower.contains("rest of") -> {
+                val brief = buildFallbackBrief(snapshot, insights, report, memory, "On-Device Pattern Engine")
+                "Check-in at ${report.currentTimeLabel} (${report.daySoFarStatus}): ${brief.daySoFarInsight}"
+            }
             lower.contains("sleep") || lower.contains("rem") || lower.contains("deep") -> {
                 val sleepSig = report.signals.firstOrNull { it.category == PatternCategory.SLEEP }
                 "Looking at your sleep architecture (${FormatUtils.formatDurationMinutes(snapshot.sleepSummary.totalMinutes)}, Deep ${report.deepPercent}%, REM ${report.remPercent}%, Efficiency ${snapshot.sleepSummary.efficiencyPercent}%): " +
@@ -409,7 +486,7 @@ object HealthPatternAnalyzer {
         }
 
         val adaptFooter = if (hasFeedbackIntent) {
-            "\n\nI've factored this feedback into today's coaching context (${memory.coachingTone.displayName} mode). Tap \"Update Today's Brief\" anytime to refresh your daily plan with this adjustment."
+            "\n\nI've factored this feedback into today's coaching context (${memory.coachingTone.displayName} mode). Tap \"Update Brief\" anytime to refresh your daily plan with this adjustment."
         } else ""
 
         return coreAdvice + adaptFooter

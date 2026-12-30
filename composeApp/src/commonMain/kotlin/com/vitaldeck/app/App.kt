@@ -203,6 +203,8 @@ fun VitalDeckApp() {
                     exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
                 ) {
                     AiCoachScreen(
+                        snapshot = uiState.snapshot,
+                        insights = uiState.insights,
                         patternReport = uiState.patternReport,
                         brief = uiState.aiBrief,
                         engineStatus = aiEngineStatus,

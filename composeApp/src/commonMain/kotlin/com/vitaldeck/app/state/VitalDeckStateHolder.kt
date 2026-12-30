@@ -324,13 +324,29 @@ class VitalDeckStateHolder(
                 )
             }
 
-            _uiState.update {
-                it.copy(
+            _uiState.update { current ->
+                val refreshedHistory = if (current.selectedMetric != null &&
+                    current.historyRange == HistoryRange.DAY &&
+                    current.historyOffset == 0 &&
+                    current.historyData != null
+                ) {
+                    reconcileTodayHistoryWithSnapshot(
+                        metric = current.selectedMetric,
+                        history = current.historyData,
+                        snapshot = finalSnapshot,
+                        insights = computedInsights,
+                        isDemoMode = current.config.demoModeEnabled
+                    )
+                } else {
+                    current.historyData
+                }
+                current.copy(
                     permissionState = perm,
                     snapshot = finalSnapshot,
                     insights = computedInsights,
                     patternReport = computedReport,
                     aiBrief = updatedBrief,
+                    historyData = refreshedHistory,
                     isRefreshing = false,
                     statusMessage = message
                 )
@@ -358,6 +374,13 @@ class VitalDeckStateHolder(
                 historyData = null,
                 isHistoryLoading = true
             )
+        }
+        val state = _uiState.value
+        val now = Clock.System.now().toEpochMilliseconds()
+        if (!state.config.demoModeEnabled &&
+            (now - state.snapshot.lastUpdatedEpochMillis) > 10_000L
+        ) {
+            refreshHealthData(showStatusBanner = false)
         }
         loadMetricHistory(metric, defaultRange, 0)
     }
@@ -407,7 +430,8 @@ class VitalDeckStateHolder(
                     current.historyRange == range &&
                     current.historyOffset == offset
                 ) {
-                    // Keep Dashboard tile 100% synced with Today's fresh authoritative Day aggregate!
+                    // 1. If Health Connect returned a fresher authoritative Today aggregate for Steps/Calories,
+                    //    push it straight back into the Home snapshot so the Dashboard tile is never stale.
                     val syncedSnapshot = if (!isDemo &&
                         range == HistoryRange.DAY &&
                         offset == 0 &&
@@ -456,17 +480,166 @@ class VitalDeckStateHolder(
                         current.patternReport
                     }
 
+                    // 2. Guarantee 1:1 parity between Home screen tiles and Today's Day detail view
+                    //    across EVERY metric (derived scores, primary sleep, latest HR/HRV/SpO2/weight, Demo Mode).
+                    val reconciledHistory = if (range == HistoryRange.DAY && offset == 0 && data != null) {
+                        reconcileTodayHistoryWithSnapshot(
+                            metric = metric,
+                            history = data,
+                            snapshot = syncedSnapshot,
+                            insights = updatedInsights,
+                            isDemoMode = isDemo
+                        )
+                    } else {
+                        data
+                    }
+
                     current.copy(
                         snapshot = syncedSnapshot,
                         insights = updatedInsights,
                         patternReport = updatedReport,
-                        historyData = data,
+                        historyData = reconciledHistory,
                         isHistoryLoading = false
                     )
                 } else {
                     current
                 }
             }
+        }
+    }
+
+    private fun reconcileTodayHistoryWithSnapshot(
+        metric: WidgetType,
+        history: MetricHistoryData,
+        snapshot: DailyHealthSnapshot,
+        insights: DerivedInsights,
+        isDemoMode: Boolean
+    ): MetricHistoryData {
+        val meta = com.vitaldeck.app.data.MetricHistoryHelper.metaFor(metric)
+        val sourceList = history.sourceApps.ifEmpty {
+            listOfNotNull(snapshot.metricSources[metric]).flatMap { it.split("•").map(String::trim) }.filter(String::isNotBlank)
+        }
+        return when (metric) {
+            WidgetType.STEPS_CARD -> if (snapshot.steps > 0) {
+                history.copy(
+                    hasData = true,
+                    primarySummaryLabel = "Total",
+                    primarySummaryValue = meta.formatValue(snapshot.steps.toDouble()),
+                    primaryNumericValue = snapshot.steps.toDouble(),
+                    sourceApps = sourceList
+                )
+            } else history
+
+            WidgetType.ACTIVITY_RINGS -> if (snapshot.activeCaloriesKcal > 0) {
+                history.copy(
+                    hasData = true,
+                    primarySummaryLabel = "Total",
+                    primarySummaryValue = meta.formatValue(snapshot.activeCaloriesKcal.toDouble()),
+                    primaryNumericValue = snapshot.activeCaloriesKcal.toDouble(),
+                    sourceApps = sourceList
+                )
+            } else history
+
+            WidgetType.READINESS_GAUGE -> if (insights.readinessScore > 0) {
+                history.copy(
+                    hasData = true,
+                    primarySummaryLabel = "Today's Score",
+                    primarySummaryValue = "${insights.readinessScore} / 100",
+                    primaryNumericValue = insights.readinessScore.toDouble(),
+                    sourceApps = sourceList
+                )
+            } else history
+
+            WidgetType.BODY_BATTERY -> if (insights.bodyBatteryCurrent > 0) {
+                val lowVal = (insights.bodyBatteryPeak - insights.bodyBatteryDrain).coerceIn(5, insights.bodyBatteryCurrent)
+                history.copy(
+                    hasData = true,
+                    primarySummaryLabel = "Current",
+                    primarySummaryValue = "${insights.bodyBatteryCurrent} / 100",
+                    minLabel = "$lowVal / 100",
+                    maxLabel = "${insights.bodyBatteryPeak} / 100",
+                    primaryNumericValue = insights.bodyBatteryCurrent.toDouble(),
+                    sourceApps = sourceList
+                )
+            } else history
+
+            WidgetType.STRESS_LEVEL -> if (snapshot.stressAverage > 0) {
+                val points = if (history.points.any { it.value > 0.0 }) history.points else snapshot.stressHourly
+                history.copy(
+                    hasData = true,
+                    primarySummaryLabel = "Today Average",
+                    primarySummaryValue = "${snapshot.stressAverage}",
+                    avgLabel = "${snapshot.stressAverage}",
+                    points = points,
+                    primaryNumericValue = snapshot.stressAverage.toDouble(),
+                    sourceApps = sourceList
+                )
+            } else history
+
+            WidgetType.CARDIO_LOAD -> if (insights.cardioLoadToday > 0) {
+                history.copy(
+                    hasData = true,
+                    primarySummaryLabel = "Today's Load",
+                    primarySummaryValue = "${insights.cardioLoadToday}",
+                    primaryNumericValue = insights.cardioLoadToday.toDouble(),
+                    sourceApps = sourceList
+                )
+            } else history
+
+            WidgetType.SLEEP_STAGES -> if (snapshot.sleepSummary.totalMinutes > 0) {
+                val hours = snapshot.sleepSummary.totalMinutes / 60.0
+                history.copy(
+                    hasData = true,
+                    primarySummaryLabel = "Last Night",
+                    primarySummaryValue = com.vitaldeck.app.ui.components.FormatUtils.formatDurationMinutes(snapshot.sleepSummary.totalMinutes),
+                    primaryNumericValue = hours,
+                    sourceApps = sourceList
+                )
+            } else history
+
+            WidgetType.HEART_RATE -> if (snapshot.currentHeartRateBpm > 0) {
+                history.copy(
+                    hasData = true,
+                    primarySummaryLabel = "Latest",
+                    primarySummaryValue = "${snapshot.currentHeartRateBpm} bpm",
+                    minLabel = if (snapshot.minHeartRateBpm > 0) "${snapshot.minHeartRateBpm} bpm" else history.minLabel,
+                    maxLabel = if (snapshot.maxHeartRateBpm > 0) "${snapshot.maxHeartRateBpm} bpm" else history.maxLabel,
+                    primaryNumericValue = snapshot.currentHeartRateBpm.toDouble(),
+                    sourceApps = sourceList
+                )
+            } else history
+
+            WidgetType.HRV_STATUS -> if (snapshot.hrvMs > 0.0) {
+                history.copy(
+                    hasData = true,
+                    primarySummaryLabel = "Latest",
+                    primarySummaryValue = meta.formatValue(snapshot.hrvMs),
+                    primaryNumericValue = snapshot.hrvMs,
+                    sourceApps = sourceList
+                )
+            } else history
+
+            WidgetType.SPO2_RESPIRATION -> if (snapshot.spo2Percent > 0.0) {
+                history.copy(
+                    hasData = true,
+                    primarySummaryLabel = "Latest",
+                    primarySummaryValue = meta.formatValue(snapshot.spo2Percent),
+                    primaryNumericValue = snapshot.spo2Percent,
+                    sourceApps = sourceList
+                )
+            } else history
+
+            WidgetType.BODY_COMPOSITION -> if (snapshot.weightKg != null && snapshot.weightKg > 0.0) {
+                history.copy(
+                    hasData = true,
+                    primarySummaryLabel = "Latest",
+                    primarySummaryValue = meta.formatValue(snapshot.weightKg),
+                    primaryNumericValue = snapshot.weightKg,
+                    sourceApps = sourceList
+                )
+            } else history
+
+            else -> if (isDemoMode) history else history
         }
     }
 
@@ -993,7 +1166,7 @@ class VitalDeckStateHolder(
 
         val sections = mutableMapOf<String, StringBuilder>()
         var currentKey: String? = null
-        val keys = listOf("HEADLINE", "TODAY", "SLEEP", "RECOVERY", "WORKOUT")
+        val keys = listOf("HEADLINE", "SO_FAR", "TODAY", "SLEEP", "RECOVERY", "WORKOUT")
 
         cleaned.lineSequence().forEach { rawLine ->
             val stripped = rawLine.trim().trimStart('*', '-', '#').trim()
@@ -1017,6 +1190,8 @@ class VitalDeckStateHolder(
 
         val headline = sections["HEADLINE"]?.toString()?.trim()?.takeIf { it.isNotEmpty() }
             ?: fallback.headline
+        val soFar = sections["SO_FAR"]?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fallback.daySoFarInsight
         val today = sections["TODAY"]?.toString()?.trim()?.takeIf { it.isNotEmpty() }
             ?: if (sections.isEmpty() && !isGenerating) cleaned else fallback.todayStrategy
         val sleep = sections["SLEEP"]?.toString()?.trim()?.takeIf { it.isNotEmpty() }
@@ -1032,6 +1207,7 @@ class VitalDeckStateHolder(
             sleepInsight = sleep,
             recoveryInsight = recovery,
             workoutInsight = workout,
+            daySoFarInsight = soFar,
             streamingMarkdown = cleaned,
             engineUsed = engineLabel,
             generatedAtMillis = Clock.System.now().toEpochMilliseconds(),

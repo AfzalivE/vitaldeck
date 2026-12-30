@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -83,6 +84,8 @@ import com.vitaldeck.app.domain.model.AiCoachMemory
 import com.vitaldeck.app.domain.model.AiEngineState
 import com.vitaldeck.app.domain.model.AiEngineStatus
 import com.vitaldeck.app.domain.model.CoachingTone
+import com.vitaldeck.app.domain.model.DailyHealthSnapshot
+import com.vitaldeck.app.domain.model.DerivedInsights
 import com.vitaldeck.app.domain.model.HealthPatternReport
 import com.vitaldeck.app.domain.model.PatternSignal
 import com.vitaldeck.app.domain.model.SignalSeverity
@@ -96,6 +99,8 @@ enum class AiCoachTab {
 
 @Composable
 fun AiCoachScreen(
+    snapshot: DailyHealthSnapshot,
+    insights: DerivedInsights,
     patternReport: HealthPatternReport,
     brief: AiCoachBrief?,
     engineStatus: AiEngineStatus,
@@ -225,6 +230,8 @@ fun AiCoachScreen(
 
         when (activeTab) {
             AiCoachTab.BRIEF -> AiBriefAndPatternsContent(
+                snapshot = snapshot,
+                insights = insights,
                 patternReport = patternReport,
                 brief = brief,
                 memory = memory,
@@ -232,6 +239,10 @@ fun AiCoachScreen(
                 onApplyQuickAdjustment = onApplyQuickAdjustment,
                 onRemoveTodayFeedback = onRemoveTodayFeedback,
                 onJumpToChat = { activeTab = AiCoachTab.CHAT },
+                onAskDaySoFar = {
+                    activeTab = AiCoachTab.CHAT
+                    onSendMessage("How is my day going so far and what should I adjust for the rest of today?")
+                },
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
@@ -426,6 +437,8 @@ private fun AiSegmentButton(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AiBriefAndPatternsContent(
+    snapshot: DailyHealthSnapshot,
+    insights: DerivedInsights,
     patternReport: HealthPatternReport,
     brief: AiCoachBrief?,
     memory: AiCoachMemory,
@@ -433,6 +446,7 @@ private fun AiBriefAndPatternsContent(
     onApplyQuickAdjustment: (String) -> Unit,
     onRemoveTodayFeedback: (String) -> Unit,
     onJumpToChat: () -> Unit,
+    onAskDaySoFar: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalVitalDeckTokens.current
@@ -608,6 +622,127 @@ private fun AiBriefAndPatternsContent(
                                 text = "Adjust via Chat →",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = tokens.accentPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Live Intraday Check-In Card: How's the Day Going So Far?
+        item {
+            val statusColor = when {
+                patternReport.daySoFarStatus.contains("High Drain") ||
+                    patternReport.daySoFarStatus.contains("Load Cap") -> tokens.stressMedColor
+                patternReport.daySoFarStatus.contains("Ahead") ||
+                    patternReport.daySoFarStatus.contains("Steady") -> tokens.readinessColor
+                else -> tokens.accentPrimary
+            }
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(tokens.cardCornerRadius),
+                color = tokens.cardBackground,
+                border = BorderStroke(1.dp, statusColor.copy(alpha = 0.42f))
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = null,
+                                tint = statusColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "HOW'S THE DAY GOING SO FAR?",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = statusColor,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (patternReport.currentTimeLabel.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = statusColor.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = patternReport.currentTimeLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = statusColor,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (patternReport.daySoFarStatus.isNotBlank()) {
+                        Text(
+                            text = patternReport.daySoFarStatus,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = tokens.textPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Text(
+                        text = brief?.daySoFarInsight?.takeIf { it.isNotBlank() }
+                            ?: "Sync today's telemetry to evaluate your live energy burn rate, daytime stress trajectory, and step pacing.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.textSecondary
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        MetricMicroChip(
+                            label = "Steps Pace",
+                            value = patternReport.daySoFarStepPaceLabel.ifBlank {
+                                FormatUtils.formatIntWithCommas(snapshot.steps)
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        MetricMicroChip(
+                            label = "Battery / Drain",
+                            value = "${insights.bodyBatteryCurrent} (-${insights.bodyBatteryDrain})",
+                            modifier = Modifier.weight(1f)
+                        )
+                        MetricMicroChip(
+                            label = "Stress / HR",
+                            value = "${snapshot.stressAverage} • ${snapshot.currentHeartRateBpm}",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(
+                            onClick = onAskDaySoFar,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "Check in via Chat →",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = statusColor,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
@@ -929,10 +1064,10 @@ private fun AiCoachChatContent(
     }
 
     val suggestedPrompts = listOf(
+        "How is my day going so far?",
         "Why did my HRV & sleep pattern happen?",
         "My legs are sore — adjust today's workout",
-        "I only have 30 minutes to train today",
-        "How do I boost REM & Deep sleep tonight?"
+        "I only have 30 minutes to train today"
     )
 
     Column(

@@ -320,6 +320,8 @@ class ScreenshotGeneratorTest {
         renderPng(File(outDir, "08_ai_coach_brief.png")) {
             VitalDeckTheme(garminCfg.visualPreset, garminCfg.themeMode, garminCfg.compactSpacing) {
                 AiCoachScreen(
+                    snapshot = liveSnapshot,
+                    insights = insights,
                     patternReport = patternReport,
                     brief = aiBrief,
                     engineStatus = aiEngineStatus,
@@ -352,6 +354,8 @@ class ScreenshotGeneratorTest {
         renderPng(File(outDir, "09_ai_coach_chat.png")) {
             VitalDeckTheme(garminCfg.visualPreset, garminCfg.themeMode, garminCfg.compactSpacing) {
                 AiCoachScreen(
+                    snapshot = liveSnapshot,
+                    insights = insights,
                     patternReport = patternReport,
                     brief = aiBrief,
                     engineStatus = aiEngineStatus,

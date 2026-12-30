@@ -44,7 +44,8 @@ object MetricHistoryHelper {
         periodTitle: String,
         buckets: List<HistoryEntry>,
         authoritativeTotal: Double? = null,
-        authoritativeSources: String? = null
+        authoritativeSources: String? = null,
+        primaryLabelOverride: String? = null
     ): MetricHistoryData {
         val meta = metaFor(metric)
         val nonZero = buckets.filter { it.value > 0.0 }
@@ -59,7 +60,7 @@ object MetricHistoryHelper {
                 periodOffset = periodOffset,
                 periodTitle = periodTitle,
                 unit = meta.unit,
-                primarySummaryLabel = if (meta.isCumulative) "Total" else "Average",
+                primarySummaryLabel = primaryLabelOverride ?: if (meta.isCumulative) "Total" else "Average",
                 primarySummaryValue = "--",
                 avgLabel = "--",
                 minLabel = "--",
@@ -75,12 +76,16 @@ object MetricHistoryHelper {
 
         val bucketSum = nonZero.sumOf { it.value }
         val total = if (meta.isCumulative && hasAuthoritative) authoritativeTotal!! else bucketSum
-        val avg = if (nonZero.isNotEmpty()) bucketSum / nonZero.size else total
-        val min = if (nonZero.isNotEmpty()) nonZero.minOf { it.value } else total
-        val max = if (nonZero.isNotEmpty()) nonZero.maxOf { it.value } else total
+        val avg = if (nonZero.isNotEmpty()) bucketSum / nonZero.size else (authoritativeTotal ?: total)
+        val min = if (nonZero.isNotEmpty()) nonZero.minOf { it.value } else (authoritativeTotal ?: total)
+        val max = if (nonZero.isNotEmpty()) nonZero.maxOf { it.value } else (authoritativeTotal ?: total)
 
-        val primaryNumeric = if (meta.isCumulative) total else avg
-        val primaryLabel = if (meta.isCumulative) "Total" else "Average"
+        val primaryNumeric = when {
+            hasAuthoritative -> authoritativeTotal!!
+            meta.isCumulative -> total
+            else -> avg
+        }
+        val primaryLabel = primaryLabelOverride ?: if (meta.isCumulative) "Total" else "Average"
         val primaryVal = meta.formatValue(primaryNumeric)
         val rawSources = buildList {
             authoritativeSources?.takeIf(String::isNotBlank)?.let { add(it) }

@@ -94,4 +94,28 @@ class HealthPatternAnalyzerTest {
         assertEquals(13520.0, history.primaryNumericValue)
         assertEquals(listOf("Gadgetbridge"), history.sourceApps)
     }
+
+    @Test
+    fun generatesDaySoFarIntradayAnalysisAndChatCheckIn() {
+        val snap = SampleHealthDataProvider.createDemoSnapshot(HealthPlatform.ANDROID_HEALTH_CONNECT)
+        val insights = HealthInsightsEngine.compute(snap)
+        val report = HealthPatternAnalyzer.analyze(snap, insights, AiCoachMemory())
+
+        assertTrue(report.currentTimeLabel.isNotBlank())
+        assertTrue(report.daySoFarStatus.isNotBlank())
+        assertTrue(report.daySoFarStepPaceLabel.isNotBlank())
+        assertTrue(report.promptContextDigest.contains("Intraday Check-In So Far"))
+
+        val brief = HealthPatternAnalyzer.buildFallbackBrief(snap, insights, report, AiCoachMemory(), "Gemini Nano 4 Fast")
+        assertTrue(brief.daySoFarInsight.isNotBlank())
+
+        val chatReply = HealthPatternAnalyzer.buildFallbackChatReply(
+            userMessage = "How is my day going so far?",
+            snapshot = snap,
+            insights = insights,
+            report = report,
+            memory = AiCoachMemory()
+        )
+        assertTrue(chatReply.contains("Check-in at"))
+    }
 }

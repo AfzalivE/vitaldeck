@@ -56,7 +56,11 @@ data class HealthPatternReport(
     val remPercent: Int,
     val hrvDeltaPercent: Double,
     val signals: List<PatternSignal>,
-    val promptContextDigest: String
+    val promptContextDigest: String,
+    val currentTimeLabel: String = "",
+    val dayProgressPercent: Int = 0,
+    val daySoFarStatus: String = "",
+    val daySoFarStepPaceLabel: String = ""
 )
 
 @Serializable
@@ -66,6 +70,7 @@ data class AiCoachBrief(
     val sleepInsight: String,
     val recoveryInsight: String,
     val workoutInsight: String,
+    val daySoFarInsight: String = "",
     val streamingMarkdown: String = "",
     val engineUsed: String,
     val generatedAtMillis: Long,
