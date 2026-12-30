@@ -257,6 +257,17 @@ fun DashboardScreen(
             }
         }
 
+        if (uiState.isRefreshing) {
+            androidx.compose.material3.LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp)
+                    .height(2.5.dp),
+                color = tokens.accentPrimary,
+                trackColor = tokens.cardElevated
+            )
+        }
+
         // Status banner or Connect Health prompt
         if (uiState.statusMessage != null) {
             Surface(

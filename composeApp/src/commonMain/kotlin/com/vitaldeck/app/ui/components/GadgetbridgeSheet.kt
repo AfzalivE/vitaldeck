@@ -143,31 +143,6 @@ fun GadgetbridgeHubContent(
         )
 
         if (status.isSupportedPlatform) {
-            // Export actions
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onTriggerDbExport,
-                    modifier = Modifier.weight(1f),
-                    border = BorderStroke(1.dp, tokens.cardBorder)
-                ) {
-                    Icon(Icons.Rounded.Storage, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Export DB", maxLines = 1)
-                }
-                OutlinedButton(
-                    onClick = onTriggerZipExport,
-                    modifier = Modifier.weight(1f),
-                    border = BorderStroke(1.dp, tokens.cardBorder)
-                ) {
-                    Icon(Icons.Rounded.FolderZip, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Export ZIP", maxLines = 1)
-                }
-            }
-
             // Package Flavor picker
             Surface(
                 shape = RoundedCornerShape(16.dp),
@@ -435,12 +410,12 @@ fun GadgetbridgeHubContent(
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Gadgetbridge Setup Checklist", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
                     Text(
-                        "1. In Gadgetbridge, open Settings → Developer options → Intent API and enable Sync, Export, and Bluetooth intents.",
+                        "1. In Gadgetbridge, open Settings → Developer options → Intent API and enable Sync Data (and Bluetooth if using Connect/Disconnect).",
                         style = MaterialTheme.typography.bodySmall,
                         color = tokens.textSecondary
                     )
                     Text(
-                        "2. Enable Health Connect integration in Gadgetbridge so synced watch metrics appear automatically in VitalDeck.",
+                        "2. Make sure Gadgetbridge's background service is running. VitalDeck only triggers Gadgetbridge's own device sync — Health Connect remains the source of your health metrics.",
                         style = MaterialTheme.typography.bodySmall,
                         color = tokens.textSecondary
                     )

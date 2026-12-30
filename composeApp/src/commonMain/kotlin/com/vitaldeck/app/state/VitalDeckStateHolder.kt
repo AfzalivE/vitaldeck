@@ -47,21 +47,25 @@ data class VitalDeckUiState(
     val historyRange: HistoryRange = HistoryRange.WEEK,
     val historyOffset: Int = 0,
     val historyData: MetricHistoryData? = null,
-    val isHistoryLoading: Boolean = false
+    val isHistoryLoading: Boolean = false,
+    val tabBackStack: List<String> = emptyList(),
+    val onboardingOpenedFromSettings: Boolean = false
 ) {
     val activeTab: DashboardTab
         get() = config.tabs.firstOrNull { it.id == config.activeTabId } ?: config.tabs.first()
 
     val shouldShowOnboarding: Boolean
-        get() = !config.hasCompletedOnboarding &&
-            !config.demoModeEnabled &&
-            permissionState != HealthPermissionState.GRANTED &&
-            permissionState != HealthPermissionState.PARTIAL
+        get() = onboardingOpenedFromSettings || (
+            !config.hasCompletedOnboarding &&
+                !config.demoModeEnabled &&
+                permissionState != HealthPermissionState.GRANTED &&
+                permissionState != HealthPermissionState.PARTIAL
+            )
 }
 
 /**
- * Central multiplatform state manager for onboarding, opt-in Demo Mode, multi-tab customization,
- * Health Connect / HealthKit telemetry & historical queries, and Gadgetbridge synchronization.
+ * Central multiplatform state manager for onboarding, opt-in Demo Mode, instant cached live data,
+ * multi-tab backstack navigation, Health Connect / HealthKit telemetry, and Gadgetbridge sync.
  */
 class VitalDeckStateHolder(
     private val healthDataSource: HealthDataSource,
@@ -82,19 +86,38 @@ class VitalDeckStateHolder(
         val loadedConfig = configStore.loadConfig()
             ?.takeIf { it.tabs.isNotEmpty() }
             ?: PresetLayouts.defaultConfig()
-        val initialSnapshot = if (loadedConfig.demoModeEnabled) {
-            SampleHealthDataProvider.createDemoSnapshot(healthDataSource.platform)
+
+        // Hydrate immediately from cached live telemetry (if present) so cold starts render
+        // real metrics in 0ms instead of waiting seconds for Health Connect IPC!
+        val cachedLive = if (!loadedConfig.demoModeEnabled) {
+            configStore.loadCachedSnapshot()?.takeIf { !it.isDemoData }
         } else {
-            emptyHealthSnapshot(
+            null
+        }
+
+        val initialSnapshot = when {
+            loadedConfig.demoModeEnabled ->
+                SampleHealthDataProvider.createDemoSnapshot(healthDataSource.platform)
+            cachedLive != null -> cachedLive
+            else -> emptyHealthSnapshot(
                 platform = healthDataSource.platform,
                 nowMillis = Clock.System.now().toEpochMilliseconds()
             )
         }
+
+        val initialPermission = if (cachedLive != null) {
+            HealthPermissionState.GRANTED
+        } else {
+            HealthPermissionState.NOT_GRANTED
+        }
+
         _uiState = MutableStateFlow(
             VitalDeckUiState(
                 config = loadedConfig,
                 snapshot = initialSnapshot,
-                insights = HealthInsightsEngine.compute(initialSnapshot)
+                insights = HealthInsightsEngine.compute(initialSnapshot),
+                permissionState = initialPermission,
+                isRefreshing = !loadedConfig.demoModeEnabled && loadedConfig.hasCompletedOnboarding
             )
         )
         uiState = _uiState.asStateFlow()
@@ -115,6 +138,8 @@ class VitalDeckStateHolder(
                 (perm == HealthPermissionState.GRANTED || perm == HealthPermissionState.PARTIAL)
             ) {
                 refreshHealthData(showStatusBanner = false)
+            } else {
+                _uiState.update { it.copy(isRefreshing = false) }
             }
         }
     }
@@ -127,6 +152,7 @@ class VitalDeckStateHolder(
             val connected = newState == HealthPermissionState.GRANTED || newState == HealthPermissionState.PARTIAL
             if (connected) {
                 updateConfig { it.copy(hasCompletedOnboarding = true, demoModeEnabled = false) }
+                _uiState.update { it.copy(onboardingOpenedFromSettings = false) }
             }
             _uiState.update {
                 it.copy(
@@ -148,21 +174,33 @@ class VitalDeckStateHolder(
 
     fun startDemoModeFromOnboarding() {
         updateConfig { it.copy(hasCompletedOnboarding = true, demoModeEnabled = true) }
+        _uiState.update { it.copy(onboardingOpenedFromSettings = false) }
         refreshHealthData(showStatusBanner = false)
     }
 
     fun skipOnboardingToEmptyDashboard() {
         updateConfig { it.copy(hasCompletedOnboarding = true, demoModeEnabled = false) }
+        _uiState.update { it.copy(onboardingOpenedFromSettings = false) }
         refreshHealthData(showStatusBanner = false)
     }
 
     fun reopenOnboarding() {
-        updateConfig { it.copy(hasCompletedOnboarding = false, demoModeEnabled = false) }
-        _uiState.update { it.copy(selectedMetric = null, statusMessage = null) }
+        _uiState.update {
+            it.copy(
+                onboardingOpenedFromSettings = true,
+                selectedMetric = null,
+                statusMessage = null
+            )
+        }
+    }
+
+    fun dismissReopenedOnboarding() {
+        _uiState.update { it.copy(onboardingOpenedFromSettings = false) }
     }
 
     fun setDemoModeEnabled(enabled: Boolean) {
         updateConfig { it.copy(demoModeEnabled = enabled, hasCompletedOnboarding = true) }
+        _uiState.update { it.copy(onboardingOpenedFromSettings = false) }
         refreshHealthData(showStatusBanner = true)
         val currentMetric = _uiState.value.selectedMetric
         if (currentMetric != null) {
@@ -188,10 +226,15 @@ class VitalDeckStateHolder(
                 } else {
                     null
                 }
-                live ?: emptyHealthSnapshot(
-                    platform = healthDataSource.platform,
-                    nowMillis = Clock.System.now().toEpochMilliseconds()
-                )
+                if (live != null) {
+                    configStore.saveCachedSnapshot(live)
+                    live
+                } else {
+                    emptyHealthSnapshot(
+                        platform = healthDataSource.platform,
+                        nowMillis = Clock.System.now().toEpochMilliseconds()
+                    )
+                }
             }
 
             val message = if (showStatusBanner) {
@@ -326,13 +369,23 @@ class VitalDeckStateHolder(
     // ---- Multi-Tab Customization ----
 
     fun selectTab(tabId: String) {
-        updateConfig { current ->
-            if (current.tabs.any { it.id == tabId }) {
-                current.copy(activeTabId = tabId)
-            } else {
-                current
-            }
-        }
+        val currentTabId = _uiState.value.config.activeTabId
+        if (currentTabId == tabId) return
+        if (_uiState.value.config.tabs.none { it.id == tabId }) return
+
+        val updatedStack = (_uiState.value.tabBackStack.filterNot { it == currentTabId || it == tabId } + currentTabId)
+            .takeLast(8)
+        updateConfig { current -> current.copy(activeTabId = tabId) }
+        _uiState.update { it.copy(tabBackStack = updatedStack) }
+    }
+
+    fun popTabBack(): Boolean {
+        val validIds = _uiState.value.config.tabs.map { it.id }.toSet()
+        val stack = _uiState.value.tabBackStack.filter { it in validIds && it != _uiState.value.config.activeTabId }
+        val previous = stack.lastOrNull() ?: return false
+        updateConfig { current -> current.copy(activeTabId = previous) }
+        _uiState.update { it.copy(tabBackStack = stack.dropLast(1)) }
+        return true
     }
 
     fun createTab(

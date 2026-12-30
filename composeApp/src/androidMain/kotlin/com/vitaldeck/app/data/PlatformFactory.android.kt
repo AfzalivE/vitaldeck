@@ -52,11 +52,23 @@ private class AndroidDashboardConfigStore(context: Context) : DashboardConfigSto
     }
 
     override fun clearConfig() {
-        prefs.edit().remove(KEY_CONFIG).apply()
+        prefs.edit().remove(KEY_CONFIG).remove(KEY_CACHED_SNAPSHOT).apply()
+    }
+
+    override fun loadCachedSnapshot(): com.vitaldeck.app.domain.model.DailyHealthSnapshot? {
+        val raw = prefs.getString(KEY_CACHED_SNAPSHOT, null) ?: return null
+        return runCatching {
+            json.decodeFromString<com.vitaldeck.app.domain.model.DailyHealthSnapshot>(raw)
+        }.getOrNull()
+    }
+
+    override fun saveCachedSnapshot(snapshot: com.vitaldeck.app.domain.model.DailyHealthSnapshot) {
+        prefs.edit().putString(KEY_CACHED_SNAPSHOT, json.encodeToString(snapshot)).apply()
     }
 
     companion object {
         private const val KEY_CONFIG = "dashboard_config_v1"
+        private const val KEY_CACHED_SNAPSHOT = "cached_live_snapshot_v1"
     }
 }
 

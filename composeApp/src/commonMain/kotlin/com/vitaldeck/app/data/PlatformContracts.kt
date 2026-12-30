@@ -47,6 +47,8 @@ interface DashboardConfigStore {
     fun loadConfig(): DashboardConfig?
     fun saveConfig(config: DashboardConfig)
     fun clearConfig()
+    fun loadCachedSnapshot(): DailyHealthSnapshot? = null
+    fun saveCachedSnapshot(snapshot: DailyHealthSnapshot) = Unit
 }
 
 data class PlatformServices(

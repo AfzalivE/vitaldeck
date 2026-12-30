@@ -961,17 +961,7 @@ private fun GadgetbridgeWidgetContent(
             ) {
                 Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (status.isSyncing) "Syncing..." else "Sync Watch")
-            }
-            if (status.isSupportedPlatform) {
-                OutlinedButton(
-                    onClick = onExportDb,
-                    border = BorderStroke(1.dp, tokens.cardBorder)
-                ) {
-                    Icon(Icons.Rounded.Storage, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("DB")
-                }
+                Text(if (status.isSyncing) "Triggering..." else "Sync Watch")
             }
             OutlinedButton(
                 onClick = onOpenManager,

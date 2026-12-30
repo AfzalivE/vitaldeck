@@ -87,6 +87,40 @@ class DashboardCustomizationTest {
     }
 
     @Test
+    fun tabBackStackPopsVisitedTabsInOrderAndReopenedOnboardingDismissesCleanly() {
+        val store = InMemoryConfigStore()
+        val holder = VitalDeckStateHolder(
+            healthDataSource = FakeHealthDataSource(),
+            gadgetbridgeController = FakeGadgetbridgeController(),
+            configStore = store,
+            scope = TestScope()
+        )
+
+        val tabs = holder.uiState.value.config.tabs
+        assertTrue(tabs.size >= 3)
+        val first = tabs[0].id
+        val second = tabs[1].id
+        val third = tabs[2].id
+
+        holder.selectTab(second)
+        holder.selectTab(third)
+        assertEquals(third, holder.uiState.value.activeTab.id)
+
+        assertTrue(holder.popTabBack())
+        assertEquals(second, holder.uiState.value.activeTab.id)
+
+        assertTrue(holder.popTabBack())
+        assertEquals(first, holder.uiState.value.activeTab.id)
+
+        assertEquals(false, holder.popTabBack())
+
+        holder.reopenOnboarding()
+        assertTrue(holder.uiState.value.shouldShowOnboarding)
+        holder.dismissReopenedOnboarding()
+        assertEquals(false, holder.uiState.value.onboardingOpenedFromSettings)
+    }
+
+    @Test
     fun metricDetailSwitchesRangesAndStepsThroughPastPeriods() {
         val scope = TestScope()
         val holder = VitalDeckStateHolder(

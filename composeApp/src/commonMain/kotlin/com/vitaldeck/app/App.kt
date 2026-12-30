@@ -1,5 +1,12 @@
 package com.vitaldeck.app
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -10,10 +17,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import com.vitaldeck.app.data.createPlatformServices
 import com.vitaldeck.app.domain.model.WidgetType
 import com.vitaldeck.app.state.VitalDeckStateHolder
 import com.vitaldeck.app.ui.components.GadgetbridgeHubContent
+import com.vitaldeck.app.ui.navigation.PlatformBackHandler
 import com.vitaldeck.app.ui.screens.DashboardScreen
 import com.vitaldeck.app.ui.screens.MetricDetailScreen
 import com.vitaldeck.app.ui.screens.OnboardingScreen
@@ -24,7 +33,6 @@ import com.vitaldeck.app.ui.theme.LocalVitalDeckTokens
 import com.vitaldeck.app.ui.theme.VitalDeckTheme
 
 private enum class ActiveSheet {
-    NONE,
     GADGETBRIDGE,
     TAB_MANAGER,
     WIDGET_CATALOG,
@@ -47,7 +55,44 @@ fun VitalDeckApp() {
 
     val uiState by stateHolder.uiState.collectAsState()
     val gadgetbridgeStatus by stateHolder.gadgetbridgeStatus.collectAsState()
-    var activeSheet by remember { mutableStateOf(ActiveSheet.NONE) }
+
+    // Proper LIFO sheet stack so nested sheets (e.g. Settings -> Gadgetbridge Hub) pop back cleanly.
+    var sheetStack by remember { mutableStateOf<List<ActiveSheet>>(emptyList()) }
+    fun pushSheet(sheet: ActiveSheet) {
+        if (sheetStack.lastOrNull() != sheet) {
+            sheetStack = sheetStack + sheet
+        }
+    }
+    fun popSheet() {
+        if (sheetStack.isNotEmpty()) {
+            sheetStack = sheetStack.dropLast(1)
+        }
+    }
+
+    // Keep last non-null metric briefly so the slide-out exit animation renders cleanly.
+    var lastRenderedMetric by remember { mutableStateOf<WidgetType?>(null) }
+    if (uiState.selectedMetric != null) {
+        lastRenderedMetric = uiState.selectedMetric
+    }
+
+    val hasInternalBackDestination =
+        sheetStack.isNotEmpty() ||
+            uiState.selectedMetric != null ||
+            uiState.onboardingOpenedFromSettings ||
+            uiState.isEditMode ||
+            uiState.tabBackStack.isNotEmpty()
+
+    // Single authoritative BackHandler with strict layered priority:
+    // 1. Sheet stack -> 2. Metric Detail -> 3. Reopened Onboarding -> 4. Edit Mode -> 5. Tab history
+    PlatformBackHandler(enabled = hasInternalBackDestination) {
+        when {
+            sheetStack.isNotEmpty() -> popSheet()
+            uiState.selectedMetric != null -> stateHolder.closeMetricDetail()
+            uiState.onboardingOpenedFromSettings -> stateHolder.dismissReopenedOnboarding()
+            uiState.isEditMode -> stateHolder.toggleEditMode(false)
+            uiState.tabBackStack.isNotEmpty() -> stateHolder.popTabBack()
+        }
+    }
 
     VitalDeckTheme(
         preset = uiState.config.visualPreset,
@@ -55,10 +100,9 @@ fun VitalDeckApp() {
         compactSpacing = uiState.config.compactSpacing
     ) {
         val tokens = LocalVitalDeckTokens.current
-        val selectedMetric = uiState.selectedMetric
 
-        when {
-            uiState.shouldShowOnboarding -> {
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (uiState.shouldShowOnboarding) {
                 OnboardingScreen(
                     platform = services.healthDataSource.platform,
                     permissionState = uiState.permissionState,
@@ -68,29 +112,12 @@ fun VitalDeckApp() {
                     onSelectPreset = { preset -> stateHolder.applyVisualPreset(preset, replaceTabs = true) },
                     onConnectHealth = stateHolder::requestHealthPermissions,
                     onOpenHealthSettings = stateHolder::openPlatformHealthSettings,
-                    onOpenGadgetbridgeSetup = { activeSheet = ActiveSheet.GADGETBRIDGE },
+                    onOpenGadgetbridgeSetup = { pushSheet(ActiveSheet.GADGETBRIDGE) },
                     onStartDemoMode = stateHolder::startDemoModeFromOnboarding,
                     onSkipToEmptyDashboard = stateHolder::skipOnboardingToEmptyDashboard
                 )
-            }
-
-            selectedMetric != null -> {
-                MetricDetailScreen(
-                    metric = selectedMetric,
-                    sourceLabel = services.healthDataSource.platform.displayName,
-                    isDemoMode = uiState.config.demoModeEnabled,
-                    range = uiState.historyRange,
-                    periodOffset = uiState.historyOffset,
-                    historyData = uiState.historyData,
-                    isLoading = uiState.isHistoryLoading,
-                    onBack = stateHolder::closeMetricDetail,
-                    onSelectRange = stateHolder::selectHistoryRange,
-                    onStepPeriod = stateHolder::stepHistoryPeriod,
-                    onJumpToCurrent = stateHolder::jumpToCurrentHistoryPeriod
-                )
-            }
-
-            else -> {
+            } else {
+                // Keep DashboardScreen mounted beneath MetricDetailScreen so scroll state never resets!
                 DashboardScreen(
                     uiState = uiState,
                     gadgetbridgeStatus = gadgetbridgeStatus,
@@ -99,17 +126,17 @@ fun VitalDeckApp() {
                     onRefreshHealth = { stateHolder.refreshHealthData(showStatusBanner = true) },
                     onWidgetClick = { widgetType ->
                         if (widgetType == WidgetType.GADGETBRIDGE_SYNC) {
-                            activeSheet = ActiveSheet.GADGETBRIDGE
+                            pushSheet(ActiveSheet.GADGETBRIDGE)
                         } else {
                             stateHolder.openMetricDetail(widgetType)
                         }
                     },
                     onQuickSyncGadgetbridge = { stateHolder.triggerGadgetbridgeSync(null) },
                     onTriggerGadgetbridgeExport = stateHolder::triggerGadgetbridgeDbExport,
-                    onOpenGadgetbridgeHub = { activeSheet = ActiveSheet.GADGETBRIDGE },
-                    onOpenTabManager = { activeSheet = ActiveSheet.TAB_MANAGER },
-                    onOpenWidgetCatalog = { activeSheet = ActiveSheet.WIDGET_CATALOG },
-                    onOpenSettings = { activeSheet = ActiveSheet.SETTINGS },
+                    onOpenGadgetbridgeHub = { pushSheet(ActiveSheet.GADGETBRIDGE) },
+                    onOpenTabManager = { pushSheet(ActiveSheet.TAB_MANAGER) },
+                    onOpenWidgetCatalog = { pushSheet(ActiveSheet.WIDGET_CATALOG) },
+                    onOpenSettings = { pushSheet(ActiveSheet.SETTINGS) },
                     onQuickSwitchPreset = { preset -> stateHolder.applyVisualPreset(preset, replaceTabs = false) },
                     onMoveWidget = stateHolder::moveWidget,
                     onCycleWidgetSize = stateHolder::cycleWidgetSize,
@@ -117,21 +144,45 @@ fun VitalDeckApp() {
                     onConnectHealth = stateHolder::requestHealthPermissions,
                     onDismissBanner = stateHolder::clearStatusMessage
                 )
+
+                AnimatedVisibility(
+                    visible = uiState.selectedMetric != null,
+                    enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+                    exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
+                ) {
+                    val detailMetric = uiState.selectedMetric ?: lastRenderedMetric
+                    if (detailMetric != null) {
+                        MetricDetailScreen(
+                            metric = detailMetric,
+                            sourceLabel = services.healthDataSource.platform.displayName,
+                            isDemoMode = uiState.config.demoModeEnabled,
+                            range = uiState.historyRange,
+                            periodOffset = uiState.historyOffset,
+                            historyData = uiState.historyData,
+                            isLoading = uiState.isHistoryLoading,
+                            onBack = stateHolder::closeMetricDetail,
+                            onSelectRange = stateHolder::selectHistoryRange,
+                            onStepPeriod = stateHolder::stepHistoryPeriod,
+                            onJumpToCurrent = stateHolder::jumpToCurrentHistoryPeriod
+                        )
+                    }
+                }
             }
         }
 
-        if (activeSheet != ActiveSheet.NONE) {
+        val currentSheet = sheetStack.lastOrNull()
+        if (currentSheet != null) {
             val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             ModalBottomSheet(
-                onDismissRequest = { activeSheet = ActiveSheet.NONE },
+                onDismissRequest = { popSheet() },
                 sheetState = sheetState,
                 containerColor = tokens.cardBackground,
                 contentColor = tokens.textPrimary
             ) {
-                when (activeSheet) {
+                when (currentSheet) {
                     ActiveSheet.GADGETBRIDGE -> GadgetbridgeHubContent(
                         status = gadgetbridgeStatus,
-                        onClose = { activeSheet = ActiveSheet.NONE },
+                        onClose = { popSheet() },
                         onRefreshFlavors = stateHolder::refreshGadgetbridgeFlavors,
                         onSelectFlavor = stateHolder::selectGadgetbridgeFlavor,
                         onUpdateDataTypes = stateHolder::setGadgetbridgeDataTypes,
@@ -149,7 +200,7 @@ fun VitalDeckApp() {
                     ActiveSheet.TAB_MANAGER -> TabManagerContent(
                         tabs = uiState.config.tabs,
                         activeTabId = uiState.config.activeTabId,
-                        onClose = { activeSheet = ActiveSheet.NONE },
+                        onClose = { popSheet() },
                         onSelectTab = stateHolder::selectTab,
                         onCreateTab = { title, icon -> stateHolder.createTab(title, icon) },
                         onRenameTab = stateHolder::renameTab,
@@ -161,7 +212,7 @@ fun VitalDeckApp() {
                     ActiveSheet.WIDGET_CATALOG -> WidgetCatalogContent(
                         activeTabTitle = uiState.activeTab.title,
                         existingTypesInTab = uiState.activeTab.widgets.map { it.type }.toSet(),
-                        onClose = { activeSheet = ActiveSheet.NONE },
+                        onClose = { popSheet() },
                         onAddWidget = { type, size -> stateHolder.addWidgetToActiveTab(type, size) }
                     )
 
@@ -169,7 +220,7 @@ fun VitalDeckApp() {
                         config = uiState.config,
                         platform = services.healthDataSource.platform,
                         permissionState = uiState.permissionState,
-                        onClose = { activeSheet = ActiveSheet.NONE },
+                        onClose = { popSheet() },
                         onApplyPreset = stateHolder::applyVisualPreset,
                         onSelectThemeMode = stateHolder::setThemeMode,
                         onToggleCompactSpacing = stateHolder::setCompactSpacing,
@@ -177,14 +228,12 @@ fun VitalDeckApp() {
                         onRequestHealthPermissions = stateHolder::requestHealthPermissions,
                         onOpenPlatformHealthSettings = stateHolder::openPlatformHealthSettings,
                         onReopenOnboarding = {
-                            activeSheet = ActiveSheet.NONE
+                            sheetStack = emptyList()
                             stateHolder.reopenOnboarding()
                         },
-                        onOpenGadgetbridgeHub = { activeSheet = ActiveSheet.GADGETBRIDGE },
+                        onOpenGadgetbridgeHub = { pushSheet(ActiveSheet.GADGETBRIDGE) },
                         onResetLayout = stateHolder::resetToDefaultLayout
                     )
-
-                    ActiveSheet.NONE -> Unit
                 }
             }
         }

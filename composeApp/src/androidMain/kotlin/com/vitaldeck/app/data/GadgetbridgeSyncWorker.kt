@@ -26,13 +26,15 @@ class GadgetbridgeSyncWorker(
     override suspend fun doWork(): Result {
         val packageName = inputData.getString(KEY_PACKAGE_NAME)
             ?: GadgetbridgeFlavor.MAINLINE.packageName
-        val dataTypesHex = inputData.getString(KEY_DATA_TYPES_HEX)
-            ?: GadgetbridgeDataType.toHexBitmask(GadgetbridgeDataType.defaultSet)
+        val dataTypesHex = inputData.getString(KEY_DATA_TYPES_HEX)?.takeIf { it.isNotBlank() }
         val deviceMac = inputData.getString(KEY_DEVICE_MAC)?.takeIf { it.isNotBlank() }
 
         val intent = Intent(GadgetbridgeIntentContract.ACTION_ACTIVITY_SYNC).apply {
             setPackage(packageName)
-            putExtra(GadgetbridgeIntentContract.EXTRA_DATA_TYPES_HEX, dataTypesHex)
+            addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
+            if (dataTypesHex != null) {
+                putExtra(GadgetbridgeIntentContract.EXTRA_DATA_TYPES_HEX, dataTypesHex)
+            }
             if (deviceMac != null) {
                 putExtra(GadgetbridgeIntentContract.EXTRA_DEVICE, deviceMac)
             }

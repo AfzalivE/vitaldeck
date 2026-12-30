@@ -23,10 +23,23 @@ private class IosDashboardConfigStore : DashboardConfigStore {
 
     override fun clearConfig() {
         defaults.removeObjectForKey(KEY_CONFIG)
+        defaults.removeObjectForKey(KEY_CACHED_SNAPSHOT)
+    }
+
+    override fun loadCachedSnapshot(): com.vitaldeck.app.domain.model.DailyHealthSnapshot? {
+        val raw = defaults.stringForKey(KEY_CACHED_SNAPSHOT) ?: return null
+        return runCatching {
+            json.decodeFromString<com.vitaldeck.app.domain.model.DailyHealthSnapshot>(raw)
+        }.getOrNull()
+    }
+
+    override fun saveCachedSnapshot(snapshot: com.vitaldeck.app.domain.model.DailyHealthSnapshot) {
+        defaults.setObject(json.encodeToString(snapshot), forKey = KEY_CACHED_SNAPSHOT)
     }
 
     companion object {
         private const val KEY_CONFIG = "vitaldeck_dashboard_config_v1"
+        private const val KEY_CACHED_SNAPSHOT = "vitaldeck_cached_snapshot_v1"
     }
 }
 

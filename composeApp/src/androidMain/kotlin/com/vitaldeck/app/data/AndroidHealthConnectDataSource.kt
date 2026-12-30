@@ -20,6 +20,7 @@ import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.Vo2MaxRecord
 import androidx.health.connect.client.records.WeightRecord
+import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
@@ -36,10 +37,15 @@ import com.vitaldeck.app.domain.model.TrendPoint
 import com.vitaldeck.app.domain.model.WidgetType
 import com.vitaldeck.app.domain.model.WorkoutSession
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.Period
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -48,9 +54,9 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Native Android Health Connect integration using Jetpack Health Connect SDK 1.1.0.
- * Reads steps, calories, distance, heart rate, resting HR, HRV, sleep stages, SpO2,
- * respiration rate, VO2 max, weight, body fat, hydration, and exercise sessions.
+ * High-performance native Android Health Connect integration (SDK 1.1.0).
+ * Uses parallel coroutine async queries and single-IPC AggregateGroupByPeriodRequest
+ * to keep cold-start reads and multi-year history scrubbing fast.
  */
 class AndroidHealthConnectDataSource(
     private val context: Context,
@@ -150,175 +156,259 @@ class AndroidHealthConnectDataSource(
         val now = Instant.now()
         val sleepWindowStart = startOfDay.minus(Duration.ofHours(10))
         val sevenDaysAgo = today.minusDays(6).atStartOfDay(zone).toInstant()
+        val thirtyDaysAgo = now.minus(Duration.ofDays(30))
 
         val todayRange = TimeRangeFilter.between(startOfDay, now)
+        val weekRange = TimeRangeFilter.between(sevenDaysAgo, now)
+        val sleepRange = TimeRangeFilter.between(sleepWindowStart, now)
+        val monthRange = TimeRangeFilter.between(thirtyDaysAgo, now)
 
-        val steps = safeAggregateLong(client, StepsRecord.COUNT_TOTAL, todayRange)?.toInt() ?: 0
-        val activeCals = safeAggregateEnergyKcal(client, ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL, todayRange)
-        val totalCals = safeAggregateEnergyKcal(client, TotalCaloriesBurnedRecord.ENERGY_TOTAL, todayRange)
-            .takeIf { it > 0 } ?: (1550 + activeCals)
-        val distanceKm = safeAggregateDistanceKm(client, todayRange)
-        val hydrationLiters = safeAggregateHydrationLiters(client, todayRange)
+        // Fire all Health Connect queries concurrently instead of sequentially!
+        coroutineScope {
+            val todayAggDef = async {
+                runCatching {
+                    client.aggregate(
+                        AggregateRequest(
+                            metrics = setOf(
+                                StepsRecord.COUNT_TOTAL,
+                                ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL,
+                                TotalCaloriesBurnedRecord.ENERGY_TOTAL,
+                                DistanceRecord.DISTANCE_TOTAL,
+                                HydrationRecord.VOLUME_TOTAL
+                            ),
+                            timeRangeFilter = todayRange
+                        )
+                    )
+                }.getOrNull()
+            }
 
-        val hrRecords = safeReadRecords(client, HeartRateRecord::class.java, todayRange)
-        val allHrSamples = hrRecords.flatMap { it.samples }.sortedBy { it.time }
-        val currentHr = allHrSamples.lastOrNull()?.beatsPerMinute?.toInt() ?: 0
-        val minHr = allHrSamples.minOfOrNull { it.beatsPerMinute.toInt() } ?: 0
-        val maxHr = allHrSamples.maxOfOrNull { it.beatsPerMinute.toInt() } ?: 0
-        val hrTrend = buildHourlyHeartRateTrend(allHrSamples, zone)
+            val weeklyStepsDef = async { fetchDailyStepsGrouped(client, today.minusDays(6), today.plusDays(1)) }
+            val hrDef = async { safeReadRecords(client, HeartRateRecord::class.java, todayRange) }
+            val rhrDef = async { safeReadRecords(client, RestingHeartRateRecord::class.java, weekRange) }
+            val hrvDef = async { safeReadRecords(client, HeartRateVariabilityRmssdRecord::class.java, weekRange) }
+            val sleepDef = async { safeReadRecords(client, SleepSessionRecord::class.java, sleepRange) }
+            val spo2Def = async { safeReadRecords(client, OxygenSaturationRecord::class.java, sleepRange) }
+            val respDef = async { safeReadRecords(client, RespiratoryRateRecord::class.java, sleepRange) }
+            val vo2Def = async { safeReadRecords(client, Vo2MaxRecord::class.java, monthRange) }
+            val weightDef = async { safeReadRecords(client, WeightRecord::class.java, monthRange) }
+            val bodyFatDef = async { safeReadRecords(client, BodyFatRecord::class.java, monthRange) }
+            val exercisesDef = async { safeReadRecords(client, ExerciseSessionRecord::class.java, weekRange) }
 
-        val rhrRecords = safeReadRecords(
-            client,
-            RestingHeartRateRecord::class.java,
-            TimeRangeFilter.between(sevenDaysAgo, now)
-        )
-        val restingHr = rhrRecords.lastOrNull()?.beatsPerMinute?.toInt()
-            ?: minHr.takeIf { it > 0 } ?: 58
+            val todayAgg = todayAggDef.await()
+            val steps = todayAgg?.get(StepsRecord.COUNT_TOTAL)?.toInt() ?: 0
+            val activeCals = todayAgg?.get(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL)
+                ?.inKilocalories?.roundToInt() ?: 0
+            val totalCals = todayAgg?.get(TotalCaloriesBurnedRecord.ENERGY_TOTAL)
+                ?.inKilocalories?.roundToInt()?.takeIf { it > 0 } ?: (if (activeCals > 0) 1550 + activeCals else 0)
+            val distanceKm = todayAgg?.get(DistanceRecord.DISTANCE_TOTAL)?.inKilometers ?: 0.0
+            val hydrationLiters = todayAgg?.get(HydrationRecord.VOLUME_TOTAL)?.inLiters ?: 0.0
 
-        val hrvRecords = safeReadRecords(
-            client,
-            HeartRateVariabilityRmssdRecord::class.java,
-            TimeRangeFilter.between(sevenDaysAgo, now)
-        )
-        val latestHrv = hrvRecords.lastOrNull()?.heartRateVariabilityMillis ?: 0.0
-        val baselineHrv = if (hrvRecords.isNotEmpty()) {
-            hrvRecords.map { it.heartRateVariabilityMillis }.average()
-        } else {
-            latestHrv
-        }
-        val hrvWeekly = buildWeeklyTrendFromDates(today, zone) { dayStart, dayEnd ->
-            val values = hrvRecords
-                .filter { !it.time.isBefore(dayStart) && it.time.isBefore(dayEnd) }
-                .map { it.heartRateVariabilityMillis }
-            if (values.isNotEmpty()) values.average() else 0.0
-        }
+            val hrRecords = hrDef.await()
+            val allHrSamples = hrRecords.flatMap { it.samples }.sortedBy { it.time }
+            val currentHr = allHrSamples.lastOrNull()?.beatsPerMinute?.toInt() ?: 0
+            val minHr = allHrSamples.minOfOrNull { it.beatsPerMinute.toInt() } ?: 0
+            val maxHr = allHrSamples.maxOfOrNull { it.beatsPerMinute.toInt() } ?: 0
+            val hrTrend = buildHourlyHeartRateTrend(allHrSamples, zone)
 
-        val sleepRecords = safeReadRecords(
-            client,
-            SleepSessionRecord::class.java,
-            TimeRangeFilter.between(sleepWindowStart, now)
-        )
-        val sleepSummary = parseSleepSummary(sleepRecords.lastOrNull(), zone)
+            val rhrRecords = rhrDef.await()
+            val restingHr = rhrRecords.lastOrNull()?.beatsPerMinute?.toInt() ?: minHr
 
-        val spo2Records = safeReadRecords(
-            client,
-            OxygenSaturationRecord::class.java,
-            TimeRangeFilter.between(sleepWindowStart, now)
-        )
-        val spo2 = spo2Records.lastOrNull()?.percentage?.value ?: 0.0
+            val hrvRecords = hrvDef.await()
+            val latestHrv = hrvRecords.lastOrNull()?.heartRateVariabilityMillis ?: 0.0
+            val baselineHrv = if (hrvRecords.isNotEmpty()) {
+                hrvRecords.map { it.heartRateVariabilityMillis }.average()
+            } else {
+                0.0
+            }
+            val hrvWeekly = (6 downTo 0).map { offset ->
+                val day = today.minusDays(offset.toLong())
+                val start = day.atStartOfDay(zone).toInstant()
+                val end = day.plusDays(1).atStartOfDay(zone).toInstant()
+                val label = day.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())
+                val values = hrvRecords
+                    .filter { !it.time.isBefore(start) && it.time.isBefore(end) }
+                    .map { it.heartRateVariabilityMillis }
+                TrendPoint(label, if (values.isNotEmpty()) values.average() else 0.0)
+            }
 
-        val respRecords = safeReadRecords(
-            client,
-            RespiratoryRateRecord::class.java,
-            TimeRangeFilter.between(sleepWindowStart, now)
-        )
-        val respRate = respRecords.lastOrNull()?.rate ?: 0.0
+            val sleepSummary = parseSleepSummary(sleepDef.await().lastOrNull(), zone)
+            val spo2 = spo2Def.await().lastOrNull()?.percentage?.value ?: 0.0
+            val respRate = respDef.await().lastOrNull()?.rate ?: 0.0
+            val vo2Max = vo2Def.await().lastOrNull()?.vo2MillilitersPerMinuteKilogram ?: 0.0
+            val weightKg = weightDef.await().lastOrNull()?.weight?.inKilograms
+            val bodyFat = bodyFatDef.await().lastOrNull()?.percentage?.value
 
-        val vo2Records = safeReadRecords(
-            client,
-            Vo2MaxRecord::class.java,
-            TimeRangeFilter.between(now.minus(Duration.ofDays(30)), now)
-        )
-        val vo2Max = vo2Records.lastOrNull()?.vo2MillilitersPerMinuteKilogram ?: 0.0
+            val exercises = exercisesDef.await().sortedByDescending { it.startTime }
+            val timeFmt = DateTimeFormatter.ofPattern("MMM d • h:mm a", Locale.getDefault())
+            val workoutList = exercises.take(5).mapIndexed { index, session ->
+                val mins = Duration.between(session.startTime, session.endTime).toMinutes().toInt().coerceAtLeast(1)
+                WorkoutSession(
+                    id = session.metadata.id.ifBlank { "hc_$index" },
+                    title = session.title?.takeIf { it.isNotBlank() } ?: mapExerciseType(session.exerciseType),
+                    sportType = mapExerciseType(session.exerciseType),
+                    startLabel = session.startTime.atZone(zone).format(timeFmt),
+                    durationMinutes = mins,
+                    caloriesKcal = (mins * 8.2).roundToInt(),
+                    distanceKm = null,
+                    avgHeartRateBpm = null,
+                    trainingLoad = (mins * 1.4).roundToInt()
+                )
+            }
 
-        val weightRecords = safeReadRecords(
-            client,
-            WeightRecord::class.java,
-            TimeRangeFilter.between(now.minus(Duration.ofDays(30)), now)
-        )
-        val weightKg = weightRecords.lastOrNull()?.weight?.inKilograms
+            val todayActiveMinutes = exercises
+                .filter { !it.startTime.isBefore(startOfDay) }
+                .sumOf { Duration.between(it.startTime, it.endTime).toMinutes().toInt() }
+                .coerceAtLeast(steps / 180)
 
-        val bodyFatRecords = safeReadRecords(
-            client,
-            BodyFatRecord::class.java,
-            TimeRangeFilter.between(now.minus(Duration.ofDays(30)), now)
-        )
-        val bodyFat = bodyFatRecords.lastOrNull()?.percentage?.value
+            val weeklyStepsMap = weeklyStepsDef.await()
+            val weeklySteps = (6 downTo 0).map { offset ->
+                val day = today.minusDays(offset.toLong())
+                val label = day.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())
+                val count = if (offset == 0 && steps > 0) steps.toDouble() else (weeklyStepsMap[day]?.toDouble() ?: 0.0)
+                TrendPoint(label, count)
+            }
 
-        val exercises = safeReadRecords(
-            client,
-            ExerciseSessionRecord::class.java,
-            TimeRangeFilter.between(sevenDaysAgo, now)
-        ).sortedByDescending { it.startTime }
+            val weeklyCardio = weeklySteps.map { pt ->
+                TrendPoint(pt.label, if (pt.value > 0) (pt.value / 110.0).coerceIn(15.0, 180.0) else 0.0)
+            }
 
-        val timeFmt = DateTimeFormatter.ofPattern("MMM d • h:mm a", Locale.getDefault())
-        val workoutList = exercises.take(5).mapIndexed { index, session ->
-            val mins = Duration.between(session.startTime, session.endTime).toMinutes().toInt().coerceAtLeast(1)
-            WorkoutSession(
-                id = session.metadata.id.ifBlank { "hc_$index" },
-                title = session.title?.takeIf { it.isNotBlank() } ?: mapExerciseType(session.exerciseType),
-                sportType = mapExerciseType(session.exerciseType),
-                startLabel = session.startTime.atZone(zone).format(timeFmt),
-                durationMinutes = mins,
-                caloriesKcal = (mins * 8.2).roundToInt(),
-                distanceKm = null,
-                avgHeartRateBpm = null,
-                trainingLoad = (mins * 1.4).roundToInt()
+            val hasAnyTelemetry = steps > 0 || activeCals > 0 || allHrSamples.isNotEmpty() ||
+                sleepSummary.totalMinutes > 0 || workoutList.isNotEmpty() || latestHrv > 0.0 ||
+                weightKg != null || spo2 > 0.0
+            if (!hasAnyTelemetry) return@coroutineScope null
+
+            val derivedStress = if (latestHrv > 0 && baselineHrv > 0) {
+                (42 - ((latestHrv - baselineHrv) * 0.9)).roundToInt().coerceIn(12, 85)
+            } else if (allHrSamples.isNotEmpty()) {
+                30
+            } else {
+                0
+            }
+
+            DailyHealthSnapshot(
+                dateLabel = today.format(DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault())),
+                lastUpdatedEpochMillis = now.toEpochMilli(),
+                sourcePlatform = HealthPlatform.ANDROID_HEALTH_CONNECT,
+                isDemoData = false,
+                steps = steps,
+                activeCaloriesKcal = activeCals,
+                totalCaloriesKcal = totalCals,
+                activeMinutes = todayActiveMinutes,
+                distanceKm = distanceKm,
+                restingHeartRateBpm = restingHr,
+                currentHeartRateBpm = currentHr.takeIf { it > 0 } ?: restingHr,
+                minHeartRateBpm = minHr.takeIf { it > 0 } ?: restingHr,
+                maxHeartRateBpm = maxHr.takeIf { it > 0 } ?: restingHr,
+                heartRateSamples = hrTrend,
+                hrvMs = latestHrv,
+                hrvBaselineMs = baselineHrv,
+                hrvWeeklyTrend = hrvWeekly,
+                sleepSummary = sleepSummary,
+                spo2Percent = spo2,
+                respiratoryRateBrpm = respRate,
+                vo2Max = vo2Max,
+                stressAverage = derivedStress,
+                stressHourly = if (restingHr > 0) {
+                    hrTrend.map { pt ->
+                        TrendPoint(pt.label, ((pt.value - restingHr).coerceAtLeast(5.0) * 1.1).coerceIn(10.0, 90.0))
+                    }
+                } else emptyList(),
+                weightKg = weightKg,
+                bodyFatPercent = bodyFat,
+                hydrationLiters = hydrationLiters,
+                recentWorkouts = workoutList,
+                weeklySteps = weeklySteps,
+                weeklyCardioLoad = weeklyCardio
             )
         }
-
-        val todayActiveMinutes = exercises
-            .filter { !it.startTime.isBefore(startOfDay) }
-            .sumOf { Duration.between(it.startTime, it.endTime).toMinutes().toInt() }
-            .coerceAtLeast((steps / 180))
-
-        val weeklySteps = buildWeeklyTrendFromDates(today, zone) { dayStart, dayEnd ->
-            safeAggregateLong(
-                client,
-                StepsRecord.COUNT_TOTAL,
-                TimeRangeFilter.between(dayStart, dayEnd)
-            )?.toDouble() ?: 0.0
-        }
-
-        val weeklyCardio = weeklySteps.map { pt ->
-            TrendPoint(pt.label, (pt.value / 110.0).coerceIn(15.0, 180.0))
-        }
-
-        // Check whether any real data exists at all; if completely empty, return null so demo fallback can trigger if enabled.
-        val hasAnyTelemetry = steps > 0 || allHrSamples.isNotEmpty() ||
-            sleepSummary.totalMinutes > 0 || workoutList.isNotEmpty() || latestHrv > 0.0
-        if (!hasAnyTelemetry) return@withContext null
-
-        val derivedStress = if (latestHrv > 0 && baselineHrv > 0) {
-            (42 - ((latestHrv - baselineHrv) * 0.9)).roundToInt().coerceIn(12, 85)
-        } else {
-            32
-        }
-
-        DailyHealthSnapshot(
-            dateLabel = today.format(DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault())),
-            lastUpdatedEpochMillis = now.toEpochMilli(),
-            sourcePlatform = HealthPlatform.ANDROID_HEALTH_CONNECT,
-            isDemoData = false,
-            steps = steps,
-            activeCaloriesKcal = activeCals,
-            totalCaloriesKcal = totalCals,
-            activeMinutes = todayActiveMinutes,
-            distanceKm = distanceKm,
-            restingHeartRateBpm = restingHr,
-            currentHeartRateBpm = currentHr.takeIf { it > 0 } ?: restingHr,
-            minHeartRateBpm = minHr.takeIf { it > 0 } ?: restingHr,
-            maxHeartRateBpm = maxHr.takeIf { it > 0 } ?: (restingHr + 40),
-            heartRateSamples = hrTrend,
-            hrvMs = latestHrv,
-            hrvBaselineMs = baselineHrv,
-            hrvWeeklyTrend = hrvWeekly,
-            sleepSummary = sleepSummary,
-            spo2Percent = spo2,
-            respiratoryRateBrpm = respRate,
-            vo2Max = vo2Max,
-            stressAverage = derivedStress,
-            stressHourly = hrTrend.map { pt ->
-                TrendPoint(pt.label, ((pt.value - restingHr).coerceAtLeast(5.0) * 1.1).coerceIn(10.0, 90.0))
-            },
-            weightKg = weightKg,
-            bodyFatPercent = bodyFat,
-            hydrationLiters = hydrationLiters,
-            recentWorkouts = workoutList,
-            weeklySteps = weeklySteps,
-            weeklyCardioLoad = weeklyCardio
-        )
     }
+
+    /**
+     * Fetches daily step totals across a date range in a single Health Connect IPC call.
+     */
+    private suspend fun fetchDailyStepsGrouped(
+        client: HealthConnectClient,
+        startDate: LocalDate,
+        endDateExclusive: LocalDate
+    ): Map<LocalDate, Long> = runCatching {
+        val response = client.aggregateGroupByPeriod(
+            AggregateGroupByPeriodRequest(
+                metrics = setOf(StepsRecord.COUNT_TOTAL),
+                timeRangeFilter = TimeRangeFilter.between(
+                    LocalDateTime.of(startDate, java.time.LocalTime.MIDNIGHT),
+                    LocalDateTime.of(endDateExclusive, java.time.LocalTime.MIDNIGHT)
+                ),
+                timeRangeSlicer = Period.ofDays(1)
+            )
+        )
+        response.associate { bucket ->
+            bucket.startTime.toLocalDate() to (bucket.result[StepsRecord.COUNT_TOTAL] ?: 0L)
+        }
+    }.getOrDefault(emptyMap())
+
+    private suspend fun fetchMonthlyStepsGrouped(
+        client: HealthConnectClient,
+        startYm: YearMonth,
+        endYmExclusive: YearMonth
+    ): Map<YearMonth, Long> = runCatching {
+        val response = client.aggregateGroupByPeriod(
+            AggregateGroupByPeriodRequest(
+                metrics = setOf(StepsRecord.COUNT_TOTAL),
+                timeRangeFilter = TimeRangeFilter.between(
+                    startYm.atDay(1).atStartOfDay(),
+                    endYmExclusive.atDay(1).atStartOfDay()
+                ),
+                timeRangeSlicer = Period.ofMonths(1)
+            )
+        )
+        response.associate { bucket ->
+            YearMonth.from(bucket.startTime.toLocalDate()) to (bucket.result[StepsRecord.COUNT_TOTAL] ?: 0L)
+        }
+    }.getOrDefault(emptyMap())
+
+    private suspend fun fetchDailyCaloriesGrouped(
+        client: HealthConnectClient,
+        startDate: LocalDate,
+        endDateExclusive: LocalDate
+    ): Map<LocalDate, Double> = runCatching {
+        val response = client.aggregateGroupByPeriod(
+            AggregateGroupByPeriodRequest(
+                metrics = setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL),
+                timeRangeFilter = TimeRangeFilter.between(
+                    LocalDateTime.of(startDate, java.time.LocalTime.MIDNIGHT),
+                    LocalDateTime.of(endDateExclusive, java.time.LocalTime.MIDNIGHT)
+                ),
+                timeRangeSlicer = Period.ofDays(1)
+            )
+        )
+        response.associate { bucket ->
+            bucket.startTime.toLocalDate() to (
+                bucket.result[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories ?: 0.0
+                )
+        }
+    }.getOrDefault(emptyMap())
+
+    private suspend fun fetchMonthlyCaloriesGrouped(
+        client: HealthConnectClient,
+        startYm: YearMonth,
+        endYmExclusive: YearMonth
+    ): Map<YearMonth, Double> = runCatching {
+        val response = client.aggregateGroupByPeriod(
+            AggregateGroupByPeriodRequest(
+                metrics = setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL),
+                timeRangeFilter = TimeRangeFilter.between(
+                    startYm.atDay(1).atStartOfDay(),
+                    endYmExclusive.atDay(1).atStartOfDay()
+                ),
+                timeRangeSlicer = Period.ofMonths(1)
+            )
+        )
+        response.associate { bucket ->
+            YearMonth.from(bucket.startTime.toLocalDate()) to (
+                bucket.result[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories ?: 0.0
+                )
+        }
+    }.getOrDefault(emptyMap())
 
     private suspend fun safeAggregateLong(
         client: HealthConnectClient,
@@ -335,22 +425,6 @@ class AndroidHealthConnectDataSource(
     ): Int = runCatching {
         client.aggregate(AggregateRequest(setOf(metric), filter))[metric]?.inKilocalories?.roundToInt() ?: 0
     }.getOrDefault(0)
-
-    private suspend fun safeAggregateDistanceKm(
-        client: HealthConnectClient,
-        filter: TimeRangeFilter
-    ): Double = runCatching {
-        client.aggregate(AggregateRequest(setOf(DistanceRecord.DISTANCE_TOTAL), filter))[DistanceRecord.DISTANCE_TOTAL]
-            ?.inKilometers ?: 0.0
-    }.getOrDefault(0.0)
-
-    private suspend fun safeAggregateHydrationLiters(
-        client: HealthConnectClient,
-        filter: TimeRangeFilter
-    ): Double = runCatching {
-        client.aggregate(AggregateRequest(setOf(HydrationRecord.VOLUME_TOTAL), filter))[HydrationRecord.VOLUME_TOTAL]
-            ?.inLiters ?: 0.0
-    }.getOrDefault(0.0)
 
     private suspend fun <T : androidx.health.connect.client.records.Record> safeReadRecords(
         client: HealthConnectClient,
@@ -378,22 +452,6 @@ class AndroidHealthConnectDataSource(
                 }
                 TrendPoint(label, list.map { it.beatsPerMinute.toDouble() }.average())
             }
-    }
-
-    private suspend fun buildWeeklyTrendFromDates(
-        today: LocalDate,
-        zone: ZoneId,
-        compute: suspend (Instant, Instant) -> Double
-    ): List<TrendPoint> {
-        val result = mutableListOf<TrendPoint>()
-        for (offset in 6 downTo 0) {
-            val day = today.minusDays(offset.toLong())
-            val start = day.atStartOfDay(zone).toInstant()
-            val end = day.plusDays(1).atStartOfDay(zone).toInstant()
-            val label = day.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())
-            result.add(TrendPoint(label, compute(start, end)))
-        }
-        return result
     }
 
     private fun parseSleepSummary(session: SleepSessionRecord?, zone: ZoneId): SleepSummary {
@@ -482,7 +540,14 @@ class AndroidHealthConnectDataSource(
         val shortMonthYearFmt = DateTimeFormatter.ofPattern("MMM yyyy", Locale.getDefault())
         val meta = MetricHistoryHelper.metaFor(metric)
 
-        data class Bucket(val label: String, val detail: String, val start: Instant, val end: Instant)
+        data class Bucket(
+            val label: String,
+            val detail: String,
+            val start: Instant,
+            val end: Instant,
+            val localDate: LocalDate? = null,
+            val yearMonth: YearMonth? = null
+        )
 
         val (title, buckets) = when (range) {
             HistoryRange.DAY -> {
@@ -513,7 +578,8 @@ class AndroidHealthConnectDataSource(
                         label = lbl,
                         detail = d.format(dayFmt),
                         start = d.atStartOfDay(zone).toInstant(),
-                        end = d.plusDays(1).atStartOfDay(zone).toInstant()
+                        end = d.plusDays(1).atStartOfDay(zone).toInstant(),
+                        localDate = d
                     )
                 }
                 "${startDay.format(shortDayRangeFmt)} – ${endDay.format(dayFmt)}" to list
@@ -529,7 +595,8 @@ class AndroidHealthConnectDataSource(
                         label = lbl,
                         detail = d.format(dayFmt),
                         start = d.atStartOfDay(zone).toInstant(),
-                        end = d.plusDays(1).atStartOfDay(zone).toInstant()
+                        end = d.plusDays(1).atStartOfDay(zone).toInstant(),
+                        localDate = d
                     )
                 }
                 ym.format(monthYearFmt) to list
@@ -544,7 +611,8 @@ class AndroidHealthConnectDataSource(
                         label = ym.month.getDisplayName(TextStyle.SHORT, Locale.getDefault()),
                         detail = ym.format(monthYearFmt),
                         start = ym.atDay(1).atStartOfDay(zone).toInstant(),
-                        end = ym.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant()
+                        end = ym.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant(),
+                        yearMonth = ym
                     )
                 }
                 "${startYm.format(shortMonthYearFmt)} – ${endYm.format(shortMonthYearFmt)}" to list
@@ -558,7 +626,8 @@ class AndroidHealthConnectDataSource(
                         label = ym.month.getDisplayName(TextStyle.SHORT, Locale.getDefault()).take(1),
                         detail = ym.format(monthYearFmt),
                         start = ym.atDay(1).atStartOfDay(zone).toInstant(),
-                        end = ym.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant()
+                        end = ym.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant(),
+                        yearMonth = ym
                     )
                 }
                 "$targetYear" to list
@@ -586,19 +655,73 @@ class AndroidHealthConnectDataSource(
         val overallEnd = buckets.last().end
         val overallFilter = TimeRangeFilter.between(overallStart, overallEnd)
 
-        // Pre-fetch record-based metrics once across the entire period for snappy rendering
-        val hrRecords by lazy { emptyList<HeartRateRecord>() }
         val entries: List<HistoryEntry> = when (metric) {
-            WidgetType.STEPS_CARD -> buckets.map { b ->
-                val v = safeAggregateLong(client, StepsRecord.COUNT_TOTAL, TimeRangeFilter.between(b.start, b.end))
-                    ?.toDouble() ?: 0.0
-                HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "Health Connect" else "")
+            WidgetType.STEPS_CARD -> when (range) {
+                HistoryRange.WEEK, HistoryRange.MONTH -> {
+                    val map = fetchDailyStepsGrouped(
+                        client,
+                        buckets.first().localDate!!,
+                        buckets.last().localDate!!.plusDays(1)
+                    )
+                    buckets.map { b ->
+                        val v = map[b.localDate]?.toDouble() ?: 0.0
+                        HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "Health Connect" else "")
+                    }
+                }
+                HistoryRange.SIX_MONTHS, HistoryRange.YEAR -> {
+                    val map = fetchMonthlyStepsGrouped(
+                        client,
+                        buckets.first().yearMonth!!,
+                        buckets.last().yearMonth!!.plusMonths(1)
+                    )
+                    buckets.map { b ->
+                        val v = map[b.yearMonth]?.toDouble() ?: 0.0
+                        HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "Health Connect" else "")
+                    }
+                }
+                HistoryRange.DAY -> coroutineScope {
+                    buckets.map { b ->
+                        async {
+                            val v = safeAggregateLong(client, StepsRecord.COUNT_TOTAL, TimeRangeFilter.between(b.start, b.end))
+                                ?.toDouble() ?: 0.0
+                            HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "Health Connect" else "")
+                        }
+                    }.awaitAll()
+                }
             }
 
-            WidgetType.ACTIVITY_RINGS -> buckets.map { b ->
-                val v = safeAggregateEnergyKcal(client, ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL, TimeRangeFilter.between(b.start, b.end))
-                    .toDouble()
-                HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "Active energy" else "")
+            WidgetType.ACTIVITY_RINGS -> when (range) {
+                HistoryRange.WEEK, HistoryRange.MONTH -> {
+                    val map = fetchDailyCaloriesGrouped(
+                        client,
+                        buckets.first().localDate!!,
+                        buckets.last().localDate!!.plusDays(1)
+                    )
+                    buckets.map { b ->
+                        val v = map[b.localDate] ?: 0.0
+                        HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "Active energy" else "")
+                    }
+                }
+                HistoryRange.SIX_MONTHS, HistoryRange.YEAR -> {
+                    val map = fetchMonthlyCaloriesGrouped(
+                        client,
+                        buckets.first().yearMonth!!,
+                        buckets.last().yearMonth!!.plusMonths(1)
+                    )
+                    buckets.map { b ->
+                        val v = map[b.yearMonth] ?: 0.0
+                        HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "Active energy" else "")
+                    }
+                }
+                HistoryRange.DAY -> coroutineScope {
+                    buckets.map { b ->
+                        async {
+                            val v = safeAggregateEnergyKcal(client, ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL, TimeRangeFilter.between(b.start, b.end))
+                                .toDouble()
+                            HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "Active energy" else "")
+                        }
+                    }.awaitAll()
+                }
             }
 
             WidgetType.HEART_RATE -> {
@@ -669,12 +792,30 @@ class AndroidHealthConnectDataSource(
                 }
             }
 
-            WidgetType.CARDIO_LOAD -> {
-                val workouts = safeReadRecords(client, ExerciseSessionRecord::class.java, overallFilter)
+            WidgetType.CARDIO_LOAD -> coroutineScope {
+                val workoutsDef = async { safeReadRecords(client, ExerciseSessionRecord::class.java, overallFilter) }
+                val dailyStepsDef = async {
+                    if (range == HistoryRange.WEEK || range == HistoryRange.MONTH) {
+                        fetchDailyStepsGrouped(client, buckets.first().localDate!!, buckets.last().localDate!!.plusDays(1))
+                    } else emptyMap()
+                }
+                val monthlyStepsDef = async {
+                    if (range == HistoryRange.SIX_MONTHS || range == HistoryRange.YEAR) {
+                        fetchMonthlyStepsGrouped(client, buckets.first().yearMonth!!, buckets.last().yearMonth!!.plusMonths(1))
+                    } else emptyMap()
+                }
+                val workouts = workoutsDef.await()
+                val dailySteps = dailyStepsDef.await()
+                val monthlySteps = monthlyStepsDef.await()
+
                 buckets.map { b ->
                     val inBucket = workouts.filter { !it.startTime.isBefore(b.start) && it.startTime.isBefore(b.end) }
                     val workoutMins = inBucket.sumOf { Duration.between(it.startTime, it.endTime).toMinutes().toInt() }
-                    val steps = safeAggregateLong(client, StepsRecord.COUNT_TOTAL, TimeRangeFilter.between(b.start, b.end)) ?: 0L
+                    val steps = when {
+                        b.localDate != null -> dailySteps[b.localDate] ?: 0L
+                        b.yearMonth != null -> monthlySteps[b.yearMonth] ?: 0L
+                        else -> 0L
+                    }
                     val load = if (workoutMins > 0 || steps > 0) {
                         (workoutMins * 1.4 + steps / 180.0).coerceIn(5.0, 260.0)
                     } else 0.0
@@ -682,14 +823,18 @@ class AndroidHealthConnectDataSource(
                 }
             }
 
-            else -> {
-                // Readiness, Body Battery, Stress derived from HRV & Sleep in the window
-                val hrvRecords = safeReadRecords(client, HeartRateVariabilityRmssdRecord::class.java, overallFilter)
-                val sleepRecords = safeReadRecords(
-                    client,
-                    SleepSessionRecord::class.java,
-                    TimeRangeFilter.between(overallStart.minus(Duration.ofHours(10)), overallEnd)
-                )
+            else -> coroutineScope {
+                val hrvDef = async { safeReadRecords(client, HeartRateVariabilityRmssdRecord::class.java, overallFilter) }
+                val sleepDef = async {
+                    safeReadRecords(
+                        client,
+                        SleepSessionRecord::class.java,
+                        TimeRangeFilter.between(overallStart.minus(Duration.ofHours(10)), overallEnd)
+                    )
+                }
+                val hrvRecords = hrvDef.await()
+                val sleepRecords = sleepDef.await()
+
                 buckets.map { b ->
                     val hrvList = hrvRecords.filter { !it.time.isBefore(b.start) && it.time.isBefore(b.end) }
                     val sleepList = sleepRecords.filter { !it.endTime.isBefore(b.start) && it.endTime.isBefore(b.end) }
@@ -708,8 +853,6 @@ class AndroidHealthConnectDataSource(
                 }
             }
         }
-        @Suppress("UNUSED_EXPRESSION")
-        hrRecords
 
         MetricHistoryHelper.build(
             metric = metric,
