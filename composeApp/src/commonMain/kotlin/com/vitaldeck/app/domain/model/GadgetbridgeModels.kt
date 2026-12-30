@@ -5,13 +5,26 @@ import kotlinx.serialization.Serializable
 @Serializable
 enum class GadgetbridgeFlavor(
     val displayName: String,
-    val packageName: String
+    val packageName: String,
+    val providerFamily: String = "Gadgetbridge",
+    val supportsDirectSync: Boolean = true
 ) {
-    MAINLINE("Mainline (F-Droid)", "nodomain.freeyourgadget.gadgetbridge"),
-    NIGHTLY("Nightly", "nodomain.freeyourgadget.gadgetbridge.nightly"),
-    BANGLE_JS("Bangle.js", "com.espruino.gadgetbridge.banglejs"),
-    NIGHTLY_BANGLE_JS("Nightly Bangle.js", "com.espruino.gadgetbridge.banglejs.nightly"),
-    NIGHTLY_NO_PEBBLE("Nightly (No Pebble)", "nodomain.freeyourgadget.gadgetbridge.nightly_nopebble")
+    MAINLINE("Gadgetbridge", "nodomain.freeyourgadget.gadgetbridge", "Gadgetbridge", true),
+    NIGHTLY("Gadgetbridge Nightly", "nodomain.freeyourgadget.gadgetbridge.nightly", "Gadgetbridge", true),
+    BANGLE_JS("Gadgetbridge Bangle.js", "com.espruino.gadgetbridge.banglejs", "Gadgetbridge", true),
+    NIGHTLY_BANGLE_JS("Gadgetbridge Bangle.js Nightly", "com.espruino.gadgetbridge.banglejs.nightly", "Gadgetbridge", true),
+    NIGHTLY_NO_PEBBLE("Gadgetbridge (No Pebble)", "nodomain.freeyourgadget.gadgetbridge.nightly_nopebble", "Gadgetbridge", true),
+    OPENWATCH("OpenWatch", "tech.mmarca.openwatch", "OpenWatch", false),
+    OPENWATCH_NIGHTLY("OpenWatch Nightly", "tech.mmarca.openwatch.nightly", "OpenWatch", false),
+    FITBIT("Fitbit", "com.fitbit.FitbitMobile", "Fitbit", false),
+    HEALTH_SYNC("Health Sync", "nl.appyhapps.healthsync", "Health Sync", false),
+    GARMIN_CONNECT("Garmin Connect", "com.garmin.android.apps.connectmobile", "Garmin Connect", false),
+    SAMSUNG_HEALTH("Samsung Health", "com.sec.android.app.shealth", "Samsung Health", false),
+    ZEPP("Zepp", "com.huami.watch.hmwatchmanager", "Zepp", false),
+    OURA("Oura", "com.ouraring.oura", "Oura", false);
+
+    val isGadgetbridgeVariant: Boolean
+        get() = providerFamily == "Gadgetbridge"
 }
 
 /**

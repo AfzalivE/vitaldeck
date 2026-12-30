@@ -106,11 +106,11 @@ class ScreenshotGeneratorTest {
 
         val gbStatus = GadgetbridgeStatus(
             isSupportedPlatform = true,
-            installedFlavors = listOf(GadgetbridgeFlavor.MAINLINE, GadgetbridgeFlavor.NIGHTLY),
+            installedFlavors = listOf(GadgetbridgeFlavor.MAINLINE, GadgetbridgeFlavor.OPENWATCH, GadgetbridgeFlavor.HEALTH_SYNC),
             selectedFlavor = GadgetbridgeFlavor.MAINLINE,
             isSyncing = false,
             lastSyncEpochMillis = now - 180_000L,
-            lastSyncMessage = "Wearable sync complete",
+            lastSyncMessage = "Ready to sync via Gadgetbridge",
             devices = listOf(
                 GadgetbridgeDevice(
                     id = "d1",
@@ -133,7 +133,7 @@ class ScreenshotGeneratorTest {
             autoSync = AutoSyncConfig(enabled = true, intervalMinutes = 60, refreshHealthAfterSync = true),
             logs = listOf(
                 SyncLogEntry(now - 180_000L, "Sync Complete", "Updated metrics from your wearable", true),
-                SyncLogEntry(now - 195_000L, "Wearable Sync", "Requested sync for Garmin Forerunner 265", true),
+                SyncLogEntry(now - 195_000L, "Sync Triggered", "Requested sync for Garmin Forerunner 265", true),
                 SyncLogEntry(now - 3_600_000L, "Wearable Connected", "Garmin Forerunner 265", true)
             )
         )

@@ -145,9 +145,9 @@ class AndroidGadgetbridgeController(
 
         val lastBgSync = prefs.getLong(GadgetbridgeSyncWorker.KEY_LAST_BG_SYNC, 0L).takeIf { it > 0L }
         val statusMsg = if (installed.isNotEmpty()) {
-            "Ready to trigger device sync"
+            "Ready to sync via ${selectedFlavor.displayName}"
         } else {
-            "Gadgetbridge not detected on this device"
+            "No wearable companion app detected"
         }
 
         return GadgetbridgeStatus(
@@ -191,9 +191,9 @@ class AndroidGadgetbridgeController(
                 installedFlavors = installed,
                 selectedFlavor = flavor,
                 lastSyncMessage = if (installed.isNotEmpty()) {
-                    "Ready (${flavor.displayName})"
+                    "Ready to sync via ${flavor.displayName}"
                 } else {
-                    "Gadgetbridge not detected on this device"
+                    "No wearable companion app detected"
                 }
             )
         }
@@ -201,7 +201,18 @@ class AndroidGadgetbridgeController(
 
     override fun selectFlavor(flavor: GadgetbridgeFlavor) {
         prefs.edit().putString(KEY_SELECTED_FLAVOR, flavor.name).apply()
-        _status.update { it.copy(selectedFlavor = flavor) }
+        val installed = detectInstalledFlavors()
+        _status.update {
+            it.copy(
+                installedFlavors = installed,
+                selectedFlavor = flavor,
+                lastSyncMessage = if (flavor in installed) {
+                    "Ready to sync via ${flavor.displayName}"
+                } else {
+                    "${flavor.displayName} is not installed"
+                }
+            )
+        }
         rescheduleAutoSyncIfEnabled()
     }
 
@@ -237,44 +248,68 @@ class AndroidGadgetbridgeController(
         val installed = detectInstalledFlavors()
         val current = _status.value.copy(installedFlavors = installed)
         val now = System.currentTimeMillis()
+        val targetFlavor = if (current.selectedFlavor in installed) {
+            current.selectedFlavor
+        } else {
+            installed.firstOrNull() ?: current.selectedFlavor
+        }
 
-        if (current.selectedFlavor !in installed) {
+        if (targetFlavor !in installed) {
             _status.update { state ->
                 state.copy(
                     installedFlavors = installed,
                     isSyncing = false,
                     lastSyncMessage = if (installed.isEmpty()) {
-                        "Gadgetbridge isn't installed on this phone"
+                        "Install OpenWatch, Fitbit, Health Sync, or Gadgetbridge"
                     } else {
-                        "Select ${installed.first().displayName} in Gadgetbridge Sync Hub"
+                        "Select ${installed.first().displayName} in Wearable Sync Hub"
                     },
                     logs = appendLog(
                         state.logs,
-                        SyncLogEntry(now, "Sync Skipped", "${current.selectedFlavor.displayName} not installed", false)
+                        SyncLogEntry(now, "Sync Skipped", "${targetFlavor.displayName} not installed", false)
                     )
                 )
             }
             return
         }
 
-        val pkg = current.selectedFlavor.packageName
+        val pkg = targetFlavor.packageName
+
+        // Companion apps without a background sync broadcast (OpenWatch, Fitbit, Health Sync, Garmin, etc.)
+        // are launched cleanly to sync into Health Connect; VitalDeck refreshes automatically on resume.
+        if (!targetFlavor.supportsDirectSync) {
+            val launch = context.packageManager.getLaunchIntentForPackage(pkg)?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (launch != null) {
+                runCatching { context.startActivity(launch) }.onSuccess {
+                    _status.update { state ->
+                        state.copy(
+                            installedFlavors = installed,
+                            selectedFlavor = targetFlavor,
+                            isSyncing = false,
+                            lastSyncEpochMillis = now,
+                            lastSyncMessage = "Opened ${targetFlavor.displayName} to sync",
+                            logs = appendLog(
+                                state.logs,
+                                SyncLogEntry(now, "Opened Companion", "Launched ${targetFlavor.displayName}", true)
+                            )
+                        )
+                    }
+                }
+            }
+            return
+        }
+
         val cleanMac = deviceMac?.trim()?.takeIf { it.isNotEmpty() }
         val deviceLabel = current.devices
             .firstOrNull { cleanMac != null && it.macAddress.equals(cleanMac, ignoreCase = true) }
             ?.name ?: "paired devices"
 
-        // Omit dataTypesHex when using the default set so Gadgetbridge executes its exact native
-        // default sync (TYPE_SYNC), matching tapping Sync inside Gadgetbridge itself.
-        val isCustomSubset = current.selectedDataTypes != GadgetbridgeDataType.defaultSet
+        // Always execute native default sync (never pass dataTypesHex) so behavior matches syncing inside the app.
         val intent = Intent(GadgetbridgeIntentContract.ACTION_ACTIVITY_SYNC).apply {
             setPackage(pkg)
             addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
-            if (isCustomSubset) {
-                putExtra(
-                    GadgetbridgeIntentContract.EXTRA_DATA_TYPES_HEX,
-                    GadgetbridgeDataType.toHexBitmask(current.selectedDataTypes)
-                )
-            }
             if (cleanMac != null) {
                 putExtra(GadgetbridgeIntentContract.EXTRA_DEVICE, cleanMac)
             }
@@ -286,12 +321,13 @@ class AndroidGadgetbridgeController(
             _status.update { state ->
                 state.copy(
                     installedFlavors = installed,
+                    selectedFlavor = targetFlavor,
                     isSyncing = true,
                     lastSyncEpochMillis = now,
-                    lastSyncMessage = "Triggering sync for $deviceLabel...",
+                    lastSyncMessage = "Syncing $deviceLabel...",
                     logs = appendLog(
                         state.logs,
-                        SyncLogEntry(now, "Sync Triggered", "Sent to Gadgetbridge for $deviceLabel", true)
+                        SyncLogEntry(now, "Sync Triggered", "Requested sync via ${targetFlavor.displayName}", true)
                     )
                 )
             }
@@ -302,7 +338,7 @@ class AndroidGadgetbridgeController(
                     _status.update { state ->
                         state.copy(
                             isSyncing = false,
-                            lastSyncMessage = "Sync triggered in Gadgetbridge"
+                            lastSyncMessage = "Sync triggered via ${targetFlavor.displayName}"
                         )
                     }
                     if (_status.value.autoSync.refreshHealthAfterSync) {
@@ -314,10 +350,10 @@ class AndroidGadgetbridgeController(
             _status.update { state ->
                 state.copy(
                     isSyncing = false,
-                    lastSyncMessage = "Couldn't send sync command to Gadgetbridge",
+                    lastSyncMessage = "Couldn't reach ${targetFlavor.displayName}",
                     logs = appendLog(
                         state.logs,
-                        SyncLogEntry(now, "Sync Failed", "Check Gadgetbridge Intent API settings", false)
+                        SyncLogEntry(now, "Sync Failed", "Unable to reach ${targetFlavor.displayName}", false)
                     )
                 )
             }
@@ -405,14 +441,12 @@ class AndroidGadgetbridgeController(
             )
         }
 
-        if (enabled) {
+        if (enabled && _status.value.selectedFlavor.supportsDirectSync) {
             GadgetbridgeSyncWorker.schedule(
                 context = context.applicationContext,
                 intervalMinutes = safeInterval,
                 packageName = _status.value.selectedFlavor.packageName,
-                dataTypesHex = if (_status.value.selectedDataTypes != GadgetbridgeDataType.defaultSet) {
-                    GadgetbridgeDataType.toHexBitmask(_status.value.selectedDataTypes)
-                } else ""
+                dataTypesHex = ""
             )
         } else {
             GadgetbridgeSyncWorker.cancel(context.applicationContext)
@@ -435,15 +469,15 @@ class AndroidGadgetbridgeController(
 
     private fun rescheduleAutoSyncIfEnabled() {
         val cfg = _status.value.autoSync
-        if (cfg.enabled) {
+        if (cfg.enabled && _status.value.selectedFlavor.supportsDirectSync) {
             GadgetbridgeSyncWorker.schedule(
                 context = context.applicationContext,
                 intervalMinutes = cfg.intervalMinutes,
                 packageName = _status.value.selectedFlavor.packageName,
-                dataTypesHex = if (_status.value.selectedDataTypes != GadgetbridgeDataType.defaultSet) {
-                    GadgetbridgeDataType.toHexBitmask(_status.value.selectedDataTypes)
-                } else ""
+                dataTypesHex = ""
             )
+        } else {
+            GadgetbridgeSyncWorker.cancel(context.applicationContext)
         }
     }
 

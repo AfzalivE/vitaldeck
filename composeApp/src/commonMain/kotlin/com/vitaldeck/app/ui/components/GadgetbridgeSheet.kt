@@ -17,22 +17,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BluetoothDisabled
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.FolderZip
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +54,11 @@ import com.vitaldeck.app.domain.model.GadgetbridgeStatus
 import com.vitaldeck.app.ui.theme.LocalVitalDeckTokens
 import kotlinx.datetime.Clock
 
+/**
+ * Provider-agnostic Wearable Sync Hub.
+ * Auto-detects installed companion apps (Gadgetbridge, OpenWatch, Fitbit, Health Sync,
+ * Garmin Connect, Samsung Health, Zepp, Oura) and simplifies syncing into one clean flow.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GadgetbridgeHubContent(
@@ -80,6 +82,27 @@ fun GadgetbridgeHubContent(
     var newDeviceMac by remember { mutableStateOf("") }
     var showAddDeviceForm by remember { mutableStateOf(false) }
 
+    val selected = status.selectedFlavor
+    val selectedInstalled = selected in status.installedFlavors
+    val supportsDirectBackgroundSync = selected.supportsDirectSync
+
+    // Show all installed companion apps + primary well-known companion options (hiding niche variants unless installed)
+    val primaryProviders = listOf(
+        GadgetbridgeFlavor.OPENWATCH,
+        GadgetbridgeFlavor.FITBIT,
+        GadgetbridgeFlavor.HEALTH_SYNC,
+        GadgetbridgeFlavor.MAINLINE,
+        GadgetbridgeFlavor.GARMIN_CONNECT,
+        GadgetbridgeFlavor.SAMSUNG_HEALTH,
+        GadgetbridgeFlavor.ZEPP,
+        GadgetbridgeFlavor.OURA
+    )
+    val displayedProviders = buildList {
+        status.installedFlavors.forEach { if (it !in this) add(it) }
+        if (selected !in this) add(selected)
+        primaryProviders.forEach { if (it !in this) add(it) }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -95,7 +118,7 @@ fun GadgetbridgeHubContent(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Gadgetbridge Sync Hub",
+                    text = "Wearable Sync Hub",
                     style = MaterialTheme.typography.headlineSmall,
                     color = tokens.textPrimary
                 )
@@ -110,7 +133,7 @@ fun GadgetbridgeHubContent(
             }
         }
 
-        // Primary trigger bar
+        // Primary Sync Action Bar
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -120,11 +143,21 @@ fun GadgetbridgeHubContent(
                 modifier = Modifier.weight(1f),
                 colors = ButtonDefaults.buttonColors(containerColor = tokens.accentPrimary)
             ) {
-                Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(
+                    imageVector = if (supportsDirectBackgroundSync) Icons.Rounded.Sync else Icons.AutoMirrored.Rounded.OpenInNew,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
                 Spacer(Modifier.width(6.dp))
-                Text(if (status.isSupportedPlatform) "Sync All Gadgets" else "Refresh HealthKit")
+                val actionLabel = when {
+                    !status.isSupportedPlatform -> "Refresh HealthKit"
+                    status.isSyncing -> "Syncing..."
+                    supportsDirectBackgroundSync -> "Sync Watch Now"
+                    else -> "Open ${selected.displayName}"
+                }
+                Text(actionLabel)
             }
-            if (status.isSupportedPlatform) {
+            if (status.isSupportedPlatform && supportsDirectBackgroundSync && selectedInstalled) {
                 OutlinedButton(
                     onClick = onOpenGadgetbridge,
                     border = BorderStroke(1.dp, tokens.cardBorder)
@@ -143,7 +176,7 @@ fun GadgetbridgeHubContent(
         )
 
         if (status.isSupportedPlatform) {
-            // Package Flavor picker
+            // Companion App Selector (Provider-Agnostic)
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = tokens.cardElevated,
@@ -155,21 +188,21 @@ fun GadgetbridgeHubContent(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Gadgetbridge Package", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
+                        Text("Companion Sync App", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
                         IconButton(onClick = onRefreshFlavors, modifier = Modifier.size(28.dp)) {
                             Icon(Icons.Rounded.Refresh, contentDescription = "Rescan", tint = tokens.accentPrimary, modifier = Modifier.size(18.dp))
                         }
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        GadgetbridgeFlavor.entries.forEach { flavor ->
-                            val installed = flavor in status.installedFlavors
+                        displayedProviders.forEach { provider ->
+                            val installed = provider in status.installedFlavors
                             FilterChip(
-                                selected = status.selectedFlavor == flavor,
-                                onClick = { onSelectFlavor(flavor) },
+                                selected = selected == provider,
+                                onClick = { onSelectFlavor(provider) },
                                 colors = chipColors,
                                 label = {
                                     Text(
-                                        if (installed) "${flavor.displayName} ✓" else flavor.displayName,
+                                        if (installed) "${provider.displayName} ✓" else provider.displayName,
                                         style = MaterialTheme.typography.labelSmall
                                     )
                                 }
@@ -177,10 +210,13 @@ fun GadgetbridgeHubContent(
                         }
                     }
                     Text(
-                        text = if (status.selectedFlavor in status.installedFlavors) {
-                            "${status.selectedFlavor.displayName} is installed and ready"
-                        } else {
-                            "${status.selectedFlavor.displayName} is not installed on this device"
+                        text = when {
+                            selectedInstalled && supportsDirectBackgroundSync ->
+                                "${selected.displayName} is installed — supports direct background sync triggers"
+                            selectedInstalled ->
+                                "${selected.displayName} is installed — syncs your wearable into Health Connect"
+                            else ->
+                                "${selected.displayName} is not installed on this device"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = tokens.textMuted
@@ -188,211 +224,148 @@ fun GadgetbridgeHubContent(
                 }
             }
 
-            // Metrics to Sync
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = tokens.cardElevated,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Metrics to Sync", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
-                        Text(
-                            text = "${status.selectedDataTypes.size} selected",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = tokens.accentPrimary
-                        )
-                    }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        GadgetbridgeDataType.entries.forEach { type ->
-                            val selected = type in status.selectedDataTypes
-                            FilterChip(
-                                selected = selected,
-                                onClick = {
-                                    val next = if (selected) {
-                                        status.selectedDataTypes - type
-                                    } else {
-                                        status.selectedDataTypes + type
-                                    }
-                                    onUpdateDataTypes(next)
-                                },
-                                colors = chipColors,
-                                label = { Text(type.displayName, style = MaterialTheme.typography.labelSmall) }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Background Auto-Sync (WorkManager)
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = tokens.cardElevated,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Background Auto-Sync", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
-                            Text(
-                                "Automatically sync wearable data on a schedule in the background",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = tokens.textSecondary
-                            )
-                        }
-                        Switch(
-                            checked = status.autoSync.enabled,
-                            onCheckedChange = { enabled ->
-                                onConfigureAutoSync(
-                                    enabled,
-                                    status.autoSync.intervalMinutes,
-                                    status.autoSync.refreshHealthAfterSync
-                                )
-                            }
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(15, 30, 60, 180, 360).forEach { mins ->
-                            val label = if (mins < 60) "${mins}m" else "${mins / 60}h"
-                            FilterChip(
-                                selected = status.autoSync.intervalMinutes == mins,
-                                onClick = {
-                                    onConfigureAutoSync(
-                                        status.autoSync.enabled,
-                                        mins,
-                                        status.autoSync.refreshHealthAfterSync
-                                    )
-                                },
-                                colors = chipColors,
-                                label = { Text(label, style = MaterialTheme.typography.labelSmall) }
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "Auto-refresh Health Connect on sync finish",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = tokens.textSecondary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Switch(
-                            checked = status.autoSync.refreshHealthAfterSync,
-                            onCheckedChange = { refresh ->
-                                onConfigureAutoSync(
-                                    status.autoSync.enabled,
-                                    status.autoSync.intervalMinutes,
-                                    refresh
-                                )
-                            }
-                        )
-                    }
-                }
-            }
-
-            // Saved Devices (MAC addresses for targeted sync / BT connect)
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = tokens.cardElevated,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Paired Wearable Targets", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
-                        OutlinedButton(onClick = { showAddDeviceForm = !showAddDeviceForm }) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Add MAC")
-                        }
-                    }
-
-                    if (showAddDeviceForm) {
-                        OutlinedTextField(
-                            value = newDeviceName,
-                            onValueChange = { newDeviceName = it },
-                            label = { Text("Device Name (e.g. Garmin Fenix / Amazfit)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = newDeviceMac,
-                            onValueChange = { newDeviceMac = it },
-                            label = { Text("Bluetooth MAC (e.g. AA:BB:CC:11:22:33)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Button(
-                            onClick = {
-                                if (newDeviceName.isNotBlank()) {
-                                    onAddDevice(
-                                        GadgetbridgeDevice(
-                                            id = "dev_${Clock.System.now().toEpochMilliseconds()}",
-                                            name = newDeviceName.trim(),
-                                            macAddress = newDeviceMac.trim().uppercase(),
-                                            deviceTypeLabel = "Custom Gadget"
-                                        )
-                                    )
-                                    newDeviceName = ""
-                                    newDeviceMac = ""
-                                    showAddDeviceForm = false
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Save Device")
-                        }
-                    }
-
-                    status.devices.forEach { device ->
+            // Direct Background Auto-Sync & Device Controls (only for providers supporting background intent triggers)
+            if (supportsDirectBackgroundSync) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = tokens.cardElevated,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(tokens.cardBackground)
-                                .padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(device.name, style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
+                                Text("Background Auto-Sync", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
                                 Text(
-                                    text = device.macAddress.ifBlank { "Broadcasts to all connected devices" },
+                                    "Trigger scheduled wearable syncs automatically in the background",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = tokens.textMuted
+                                    color = tokens.textSecondary
                                 )
                             }
-                            Row {
-                                if (device.macAddress.isNotBlank()) {
-                                    IconButton(onClick = { onTriggerConnect(device.macAddress) }) {
-                                        Icon(Icons.Rounded.Bluetooth, contentDescription = "Connect", tint = tokens.accentPrimary, modifier = Modifier.size(18.dp))
-                                    }
-                                    IconButton(onClick = { onTriggerDisconnect(device.macAddress) }) {
-                                        Icon(Icons.Rounded.BluetoothDisabled, contentDescription = "Disconnect", tint = tokens.textMuted, modifier = Modifier.size(18.dp))
-                                    }
+                            Switch(
+                                checked = status.autoSync.enabled,
+                                onCheckedChange = { enabled ->
+                                    onConfigureAutoSync(
+                                        enabled,
+                                        status.autoSync.intervalMinutes,
+                                        status.autoSync.refreshHealthAfterSync
+                                    )
                                 }
-                                IconButton(onClick = { onTriggerSync(device.macAddress.ifBlank { null }) }) {
-                                    Icon(Icons.Rounded.Sync, contentDescription = "Sync device", tint = tokens.readinessColor, modifier = Modifier.size(18.dp))
+                            )
+                        }
+                        if (status.autoSync.enabled) {
+                            val intervals = listOf(15 to "15m", 30 to "30m", 60 to "1h", 180 to "3h", 360 to "6h")
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                intervals.forEach { (mins, label) ->
+                                    FilterChip(
+                                        selected = status.autoSync.intervalMinutes == mins,
+                                        onClick = { onConfigureAutoSync(true, mins, status.autoSync.refreshHealthAfterSync) },
+                                        colors = chipColors,
+                                        label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                                    )
                                 }
-                                if (status.devices.size > 1) {
-                                    IconButton(onClick = { onRemoveDevice(device.id) }) {
-                                        Icon(Icons.Rounded.Delete, contentDescription = "Remove", tint = tokens.heartColor, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+
+                // Optional Paired Devices (MAC targets)
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = tokens.cardElevated,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Paired Devices (Optional)", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
+                            OutlinedButton(
+                                onClick = { showAddDeviceForm = !showAddDeviceForm },
+                                border = BorderStroke(1.dp, tokens.cardBorder)
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Add")
+                            }
+                        }
+
+                        if (showAddDeviceForm) {
+                            OutlinedTextField(
+                                value = newDeviceName,
+                                onValueChange = { newDeviceName = it },
+                                label = { Text("Device Name (e.g. Garmin Forerunner)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = newDeviceMac,
+                                onValueChange = { newDeviceMac = it },
+                                label = { Text("Bluetooth MAC (e.g. AA:BB:CC:DD:EE:FF)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                onClick = {
+                                    if (newDeviceName.isNotBlank() && newDeviceMac.isNotBlank()) {
+                                        onAddDevice(
+                                            GadgetbridgeDevice(
+                                                id = "dev_${Clock.System.now().toEpochMilliseconds()}",
+                                                name = newDeviceName.trim(),
+                                                macAddress = newDeviceMac.trim().uppercase()
+                                            )
+                                        )
+                                        newDeviceName = ""
+                                        newDeviceMac = ""
+                                        showAddDeviceForm = false
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(containerColor = tokens.accentPrimary)
+                            ) {
+                                Text("Save Device")
+                            }
+                        }
+
+                        if (status.devices.isEmpty()) {
+                            Text(
+                                text = "Optional: add a watch MAC address to target a specific device, or leave empty to sync all paired devices.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.textSecondary
+                            )
+                        } else {
+                            status.devices.forEach { device ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(tokens.cardBackground)
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(device.name, style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
+                                        Text(device.macAddress, style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(onClick = { onTriggerSync(device.macAddress) }, modifier = Modifier.size(34.dp)) {
+                                            Icon(Icons.Rounded.Sync, contentDescription = "Sync device", tint = tokens.accentPrimary, modifier = Modifier.size(18.dp))
+                                        }
+                                        IconButton(onClick = { onTriggerConnect(device.macAddress) }, modifier = Modifier.size(34.dp)) {
+                                            Icon(Icons.Rounded.Bluetooth, contentDescription = "Connect", tint = tokens.readinessColor, modifier = Modifier.size(18.dp))
+                                        }
+                                        IconButton(onClick = { onTriggerDisconnect(device.macAddress) }, modifier = Modifier.size(34.dp)) {
+                                            Icon(Icons.Rounded.BluetoothDisabled, contentDescription = "Disconnect", tint = tokens.textMuted, modifier = Modifier.size(18.dp))
+                                        }
+                                        IconButton(onClick = { onRemoveDevice(device.id) }, modifier = Modifier.size(34.dp)) {
+                                            Icon(Icons.Rounded.Delete, contentDescription = "Remove", tint = tokens.heartColor, modifier = Modifier.size(18.dp))
+                                        }
                                     }
                                 }
                             }
@@ -401,21 +374,29 @@ fun GadgetbridgeHubContent(
                 }
             }
 
-            // Setup checklist
+            // Context-aware Setup Note
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = tokens.cardElevated,
+                color = tokens.accentPrimary.copy(alpha = 0.08f),
+                border = BorderStroke(1.dp, tokens.accentPrimary.copy(alpha = 0.25f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Gadgetbridge Setup Checklist", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
+                    Text("How Wearable Sync Works", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
+                    val tipBody = when {
+                        selected.isGadgetbridgeVariant ->
+                            "Enable Sync Data under Settings → Developer options → Intent API in Gadgetbridge, and enable Health Connect export so synced metrics flow automatically into VitalDeck."
+                        selected.providerFamily == "OpenWatch" ->
+                            "Pair your watch or scale in OpenWatch and enable Health Connect sync. VitalDeck reads all synced metrics directly from Health Connect automatically."
+                        selected.providerFamily == "Fitbit" ->
+                            "Enable Health Connect inside Fitbit settings. Tap Open Fitbit above anytime to force a fresh watch sync — VitalDeck refreshes automatically when you return."
+                        selected.providerFamily == "Health Sync" ->
+                            "Configure Health Connect as your destination inside Health Sync. Health Sync runs automatically in the background, and VitalDeck pulls fresh data as soon as it lands."
+                        else ->
+                            "Enable Health Connect sync inside ${selected.displayName}. VitalDeck reads all metrics directly from Health Connect and refreshes automatically when you return."
+                    }
                     Text(
-                        "1. In Gadgetbridge, open Settings → Developer options → Intent API and enable Sync Data (and Bluetooth if using Connect/Disconnect).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.textSecondary
-                    )
-                    Text(
-                        "2. Make sure Gadgetbridge's background service is running. VitalDeck only triggers Gadgetbridge's own device sync — Health Connect remains the source of your health metrics.",
+                        text = tipBody,
                         style = MaterialTheme.typography.bodySmall,
                         color = tokens.textSecondary
                     )
@@ -423,13 +404,12 @@ fun GadgetbridgeHubContent(
             }
         }
 
-        // Sync Event Log
+        // Recent Activity
         if (status.logs.isNotEmpty()) {
-            HorizontalDivider(color = tokens.cardBorder)
-            Text("Recent Sync Activity", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
-            val now = Clock.System.now().toEpochMilliseconds()
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                status.logs.take(8).forEach { log ->
+                Text("Recent Activity", style = MaterialTheme.typography.titleSmall, color = tokens.textSecondary)
+                val now = Clock.System.now().toEpochMilliseconds()
+                status.logs.take(5).forEach { log ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -440,17 +420,17 @@ fun GadgetbridgeHubContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            Icons.Rounded.CheckCircle,
+                            imageVector = Icons.Rounded.CheckCircle,
                             contentDescription = null,
                             tint = if (log.isSuccess) tokens.readinessColor else tokens.heartColor,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(log.action, style = MaterialTheme.typography.labelMedium, color = tokens.textPrimary)
                             Text(log.detail, style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
                         }
                         Text(
-                            FormatUtils.formatRelativeTime(log.timestampEpochMillis, now),
+                            text = FormatUtils.formatRelativeTime(log.timestampEpochMillis, now),
                             style = MaterialTheme.typography.labelSmall,
                             color = tokens.textMuted
                         )

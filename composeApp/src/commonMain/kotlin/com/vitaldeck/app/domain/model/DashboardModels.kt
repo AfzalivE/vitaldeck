@@ -125,8 +125,8 @@ enum class WidgetType(
         defaultSize = WidgetSize.HALF
     ),
     GADGETBRIDGE_SYNC(
-        displayName = "Gadgetbridge Sync",
-        description = "Trigger wearable syncs, BT connect, and scheduled sync via Gadgetbridge",
+        displayName = "Wearable Sync",
+        description = "Trigger device sync via your companion app (OpenWatch, Fitbit, Health Sync, Gadgetbridge)",
         category = WidgetCategory.DEVICES,
         defaultSize = WidgetSize.WIDE
     ),

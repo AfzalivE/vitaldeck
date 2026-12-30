@@ -120,7 +120,10 @@ class AndroidHealthConnectDataSource(
             "com.myfitnesspal.android" to "MyFitnessPal",
             "com.cronometer.android.gold" to "Cronometer",
             "com.samsung.android.wear.shealth" to "Samsung Health",
-            "com.google.android.wearable.healthservices" to "Wear OS Health"
+            "com.google.android.wearable.healthservices" to "Wear OS Health",
+            "tech.mmarca.openwatch" to "OpenWatch",
+            "tech.mmarca.openwatch.nightly" to "OpenWatch",
+            "nl.appyhapps.healthsync" to "Health Sync"
         )
 
         private val GENERIC_PACKAGE_SEGMENTS = setOf(

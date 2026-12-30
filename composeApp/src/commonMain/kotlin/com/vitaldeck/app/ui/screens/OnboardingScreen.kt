@@ -139,15 +139,15 @@ fun OnboardingScreen(
                     OnboardingFeatureRow(
                         icon = Icons.Rounded.Watch,
                         tint = tokens.bodyBatteryColor,
-                        title = "Gadgetbridge Wearable Sync",
-                        body = "Trigger watch syncs, Bluetooth reconnects, and periodic background syncs right from VitalDeck."
+                        title = "Wearable Companion Sync",
+                        body = "Works with OpenWatch, Fitbit, Health Sync, Gadgetbridge, and other Health Connect companion apps."
                     )
                 }
                 OnboardingFeatureRow(
                     icon = Icons.Rounded.Lock,
                     tint = tokens.sleepColor,
                     title = "100% On-Device & Private",
-                    body = "All readiness, Body Battery, and Cardio Load insights are computed locally. Nothing is uploaded to third-party servers."
+                    body = "All readiness, Body Battery, Cardio Load, and AI Coach insights run locally. Nothing is uploaded to third-party servers."
                 )
             }
         }
@@ -248,7 +248,7 @@ fun OnboardingScreen(
                 ) {
                     Icon(Icons.Rounded.Watch, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Configure Gadgetbridge Sync")
+                    Text("Configure Wearable Sync")
                 }
             }
 

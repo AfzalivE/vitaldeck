@@ -18,7 +18,7 @@
     <uses-permission android:name="android.permission.health.READ_BODY_FAT" />
     <uses-permission android:name="android.permission.health.READ_HYDRATION" />
 
-    <!-- Package visibility for Health Connect, connected health apps, AICore, and Gadgetbridge flavors -->
+    <!-- Package visibility for Health Connect, AICore, and supported wearable companion apps -->
     <queries>
         <package android:name="com.google.android.apps.healthdata" />
         <package android:name="com.google.android.aicore" />
@@ -28,6 +28,14 @@
         <package android:name="com.espruino.gadgetbridge.banglejs.nightly" />
         <package android:name="nodomain.freeyourgadget.gadgetbridge.nightly_nopebble" />
         <package android:name="nodomain.freeyourgadget.gadgetbridge.debug" />
+        <package android:name="tech.mmarca.openwatch" />
+        <package android:name="tech.mmarca.openwatch.nightly" />
+        <package android:name="com.fitbit.FitbitMobile" />
+        <package android:name="nl.appyhapps.healthsync" />
+        <package android:name="com.garmin.android.apps.connectmobile" />
+        <package android:name="com.sec.android.app.shealth" />
+        <package android:name="com.huami.watch.hmwatchmanager" />
+        <package android:name="com.ouraring.oura" />
         <!-- Allow PackageManager to resolve human-readable labels for any installed Health Connect app -->
         <intent>
             <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />

@@ -77,7 +77,7 @@ fun SettingsAndSourcesContent(
         ) {
             Column {
                 Text("Appearance & Data Sources", style = MaterialTheme.typography.headlineSmall, color = tokens.textPrimary)
-                Text("Customize visual presets, Health Connect/HealthKit, and Gadgetbridge", style = MaterialTheme.typography.bodySmall, color = tokens.textSecondary)
+                Text("Customize visual presets, Health Connect/HealthKit, and wearable sync", style = MaterialTheme.typography.bodySmall, color = tokens.textSecondary)
             }
             IconButton(onClick = onClose) {
                 Icon(Icons.Rounded.Close, contentDescription = "Close", tint = tokens.textSecondary)
@@ -152,7 +152,7 @@ fun SettingsAndSourcesContent(
             }
         }
 
-        // Gadgetbridge Hub shortcut
+        // Wearable Sync Hub shortcut
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = tokens.cardElevated,
@@ -170,8 +170,8 @@ fun SettingsAndSourcesContent(
                 ) {
                     Icon(Icons.Rounded.Watch, contentDescription = null, tint = tokens.accentPrimary)
                     Column {
-                        Text("Gadgetbridge Device Sync", style = MaterialTheme.typography.titleMedium, color = tokens.textPrimary)
-                        Text("Configure intents, MAC targets, & background auto-sync", style = MaterialTheme.typography.bodySmall, color = tokens.textSecondary)
+                        Text("Wearable Sync Hub", style = MaterialTheme.typography.titleMedium, color = tokens.textPrimary)
+                        Text("OpenWatch, Fitbit, Health Sync, Gadgetbridge & more", style = MaterialTheme.typography.bodySmall, color = tokens.textSecondary)
                     }
                 }
                 OutlinedButton(onClick = onOpenGadgetbridgeHub) {

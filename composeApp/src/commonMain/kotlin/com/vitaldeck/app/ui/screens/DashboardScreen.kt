@@ -184,7 +184,7 @@ fun DashboardScreen(
                 IconButton(onClick = onOpenGadgetbridgeHub, modifier = Modifier.size(34.dp)) {
                     Icon(
                         imageVector = if (gadgetbridgeStatus.isSyncing) Icons.Rounded.Sync else Icons.Rounded.Watch,
-                        contentDescription = "Gadgetbridge Sync",
+                        contentDescription = "Wearable Sync",
                         tint = tokens.textSecondary,
                         modifier = Modifier.size(21.dp)
                     )

@@ -958,14 +958,22 @@ private fun GadgetbridgeWidgetContent(
 ) {
     val tokens = LocalVitalDeckTokens.current
     val now = Clock.System.now().toEpochMilliseconds()
+    val hasInstalled = status.installedFlavors.isNotEmpty()
+    val selected = status.selectedFlavor
     val detectedLabel = when {
         !status.isSupportedPlatform -> "Apple HealthKit"
-        status.installedFlavors.isNotEmpty() -> "Ready"
-        else -> "Not Installed"
+        hasInstalled -> selected.providerFamily
+        else -> "Not Configured"
+    }
+    val primaryActionLabel = when {
+        !status.isSupportedPlatform -> "Refresh"
+        status.isSyncing -> "Syncing..."
+        selected.supportsDirectSync -> "Sync Watch"
+        else -> "Open Sync App"
     }
 
     WidgetHeader(
-        title = "Gadgetbridge Sync",
+        title = "Wearable Sync",
         icon = Icons.Rounded.Watch,
         tint = tokens.accentPrimary,
         trailingBadge = detectedLabel
@@ -982,7 +990,7 @@ private fun GadgetbridgeWidgetContent(
     Spacer(Modifier.height(6.dp))
     Text(
         text = "Last sync: ${FormatUtils.formatRelativeTime(status.lastSyncEpochMillis, now)}" +
-            if (status.autoSync.enabled) " • Auto every ${status.autoSync.intervalMinutes}m" else "",
+            if (selected.supportsDirectSync && status.autoSync.enabled) " • Auto every ${status.autoSync.intervalMinutes}m" else "",
         style = MaterialTheme.typography.labelSmall,
         color = tokens.textMuted
     )
@@ -996,7 +1004,7 @@ private fun GadgetbridgeWidgetContent(
         ) {
             Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
-            Text(if (status.isSyncing) "Syncing..." else "Sync Now")
+            Text(if (status.isSyncing) "Syncing..." else "Sync")
         }
     } else {
         Row(
@@ -1010,13 +1018,13 @@ private fun GadgetbridgeWidgetContent(
             ) {
                 Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (status.isSyncing) "Triggering..." else "Sync Watch")
+                Text(primaryActionLabel)
             }
             OutlinedButton(
                 onClick = onOpenManager,
                 border = BorderStroke(1.dp, tokens.cardBorder)
             ) {
-                Text("Devices")
+                Text("Sync Hub")
             }
         }
     }

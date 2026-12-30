@@ -2,7 +2,7 @@
 
 **VitalDeck** is a privacy-first, **Kotlin Multiplatform (Compose Multiplatform)** health dashboard that unifies **Android Health Connect**, **Apple HealthKit**, and **Gadgetbridge** wearable synchronization behind a deeply customizable multi-tab interface inspired by **Garmin Connect**, **Apple Health**, and **Google Health**.
 
-> **Download Android APK (2.8 MB, R8-optimized):** [VitalDeck-v1.1.2-alpha.apk](https://github.com/AfzalivE/vitaldeck/raw/main/releases/VitalDeck-v1.1.2-alpha.apk) (`minSdk 26` / Android 8.0+)
+> **Download Android APK (2.8 MB, R8-optimized):** [VitalDeck-v1.1.3-alpha.apk](https://github.com/AfzalivE/vitaldeck/raw/main/releases/VitalDeck-v1.1.3-alpha.apk) (`minSdk 26` / Android 8.0+)
 
 ## Screenshots
 
@@ -14,9 +14,9 @@
 | :---: | :---: | :---: |
 | ![Apple Health Clean](docs/screenshots/02_apple_health_clean_light.png) | ![Google Health Focus](docs/screenshots/03_google_health_focus_dark.png) | ![Metric Detail History](docs/screenshots/07_metric_detail_history.png) |
 
-| Onboarding (Health Connect) | Gadgetbridge Sync Hub | Custom Layout Edit Mode |
+| Onboarding (Health Connect) | Wearable Sync Hub | Custom Layout Edit Mode |
 | :---: | :---: | :---: |
-| ![Onboarding](docs/screenshots/06_onboarding_health_connect.png) | ![Gadgetbridge Sync Hub](docs/screenshots/05_gadgetbridge_sync_hub.png) | ![Custom Layout Edit Mode](docs/screenshots/04_custom_layout_edit_mode.png) |
+| ![Onboarding](docs/screenshots/06_onboarding_health_connect.png) | ![Wearable Sync Hub](docs/screenshots/05_gadgetbridge_sync_hub.png) | ![Custom Layout Edit Mode](docs/screenshots/04_custom_layout_edit_mode.png) |
 
 ---
 
