@@ -77,6 +77,7 @@ object SampleHealthDataProvider {
                 bedtimeLabel = "11:04 PM",
                 wakeLabel = "6:52 AM",
                 efficiencyPercent = 94,
+                sourceApp = "Gadgetbridge",
                 stages = listOf(
                     SleepStageSegment(SleepStageType.LIGHT, 32),
                     SleepStageSegment(SleepStageType.DEEP, 54),
@@ -122,7 +123,8 @@ object SampleHealthDataProvider {
                     caloriesKcal = 412,
                     distanceKm = 6.4,
                     avgHeartRateBpm = 152,
-                    trainingLoad = 78
+                    trainingLoad = 78,
+                    sourceApp = "Gadgetbridge"
                 ),
                 WorkoutSession(
                     id = "w2",
@@ -133,7 +135,8 @@ object SampleHealthDataProvider {
                     caloriesKcal = 286,
                     distanceKm = null,
                     avgHeartRateBpm = 118,
-                    trainingLoad = 52
+                    trainingLoad = 52,
+                    sourceApp = "Hevy"
                 ),
                 WorkoutSession(
                     id = "w3",
@@ -144,7 +147,8 @@ object SampleHealthDataProvider {
                     caloriesKcal = 640,
                     distanceKm = 28.5,
                     avgHeartRateBpm = 139,
-                    trainingLoad = 96
+                    trainingLoad = 96,
+                    sourceApp = "Strava"
                 )
             ),
             weeklySteps = listOf(
@@ -164,6 +168,15 @@ object SampleHealthDataProvider {
                 TrendPoint("Fri", 108.0),
                 TrendPoint("Sat", 122.0),
                 TrendPoint("Sun", 133.0)
+            ),
+            metricSources = mapOf(
+                com.vitaldeck.app.domain.model.WidgetType.STEPS_CARD to "Gadgetbridge",
+                com.vitaldeck.app.domain.model.WidgetType.HEART_RATE to "Gadgetbridge",
+                com.vitaldeck.app.domain.model.WidgetType.SLEEP_STAGES to "Gadgetbridge",
+                com.vitaldeck.app.domain.model.WidgetType.HRV_STATUS to "Gadgetbridge",
+                com.vitaldeck.app.domain.model.WidgetType.SPO2_RESPIRATION to "Gadgetbridge",
+                com.vitaldeck.app.domain.model.WidgetType.BODY_COMPOSITION to "Withings",
+                com.vitaldeck.app.domain.model.WidgetType.RECENT_WORKOUTS to "Gadgetbridge • Strava"
             )
         )
     }
@@ -214,6 +227,12 @@ object SampleHealthDataProvider {
             }
         }
 
+        val demoSource = when (metric) {
+            com.vitaldeck.app.domain.model.WidgetType.BODY_COMPOSITION -> "Withings"
+            com.vitaldeck.app.domain.model.WidgetType.RECENT_WORKOUTS -> "Strava"
+            else -> "Gadgetbridge"
+        }
+
         val (title, entries) = when (range) {
             com.vitaldeck.app.domain.model.HistoryRange.DAY -> {
                 val targetDate = date.plus(periodOffset, kotlinx.datetime.DateTimeUnit.DAY)
@@ -227,7 +246,8 @@ object SampleHealthDataProvider {
                         detailLabel = "$label • $h",
                         value = v,
                         formattedValue = meta.formatValue(v),
-                        subtitle = "Demo sample"
+                        subtitle = "Demo sample",
+                        sourceApp = demoSource
                     )
                 }
             }
@@ -244,7 +264,8 @@ object SampleHealthDataProvider {
                         detailLabel = "${dayNames[d.dayOfWeek.ordinal]}, ${monthNames[d.monthNumber - 1]} ${d.dayOfMonth}",
                         value = v,
                         formattedValue = meta.formatValue(v),
-                        subtitle = "Daily summary"
+                        subtitle = "Daily summary",
+                        sourceApp = demoSource
                     )
                 }
             }
@@ -260,7 +281,8 @@ object SampleHealthDataProvider {
                         detailLabel = "${monthNames[targetMonth.monthNumber - 1]} $day, ${targetMonth.year}",
                         value = v,
                         formattedValue = meta.formatValue(v),
-                        subtitle = "Daily summary"
+                        subtitle = "Daily summary",
+                        sourceApp = demoSource
                     )
                 }
             }
@@ -278,7 +300,8 @@ object SampleHealthDataProvider {
                         detailLabel = "${monthNames[m.monthNumber - 1]} ${m.year}",
                         value = v,
                         formattedValue = meta.formatValue(v),
-                        subtitle = if (meta.isCumulative) "Monthly total" else "Monthly average"
+                        subtitle = if (meta.isCumulative) "Monthly total" else "Monthly average",
+                        sourceApp = demoSource
                     )
                 }
             }
@@ -294,7 +317,8 @@ object SampleHealthDataProvider {
                         detailLabel = "${monthNames[m - 1]} $targetYear",
                         value = v,
                         formattedValue = meta.formatValue(v),
-                        subtitle = if (meta.isCumulative) "Monthly total" else "Monthly average"
+                        subtitle = if (meta.isCumulative) "Monthly total" else "Monthly average",
+                        sourceApp = demoSource
                     )
                 }
             }

@@ -63,7 +63,8 @@ object MetricHistoryHelper {
                 isCumulative = meta.isCumulative,
                 hasData = false,
                 points = points,
-                entries = emptyList()
+                entries = emptyList(),
+                sourceApps = emptyList()
             )
         }
 
@@ -74,6 +75,11 @@ object MetricHistoryHelper {
 
         val primaryLabel = if (meta.isCumulative) "Total" else "Average"
         val primaryVal = if (meta.isCumulative) meta.formatValue(total) else meta.formatValue(avg)
+        val distinctSources = nonZero
+            .mapNotNull { it.sourceApp?.takeIf(String::isNotBlank) }
+            .flatMap { it.split("•").map(String::trim) }
+            .filter(String::isNotBlank)
+            .distinct()
 
         return MetricHistoryData(
             metric = metric,
@@ -89,7 +95,8 @@ object MetricHistoryHelper {
             isCumulative = meta.isCumulative,
             hasData = true,
             points = points,
-            entries = nonZero.reversed()
+            entries = nonZero.reversed(),
+            sourceApps = distinctSources
         )
     }
 }

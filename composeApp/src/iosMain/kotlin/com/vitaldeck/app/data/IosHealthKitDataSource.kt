@@ -424,6 +424,8 @@ class IosHealthKitDataSource : HealthDataSource {
         val efficiency = if (total > 0) ((asleep.toDouble() / total) * 100).roundToInt() else 0
         val timeFmt = NSDateFormatter().apply { dateFormat = "h:mm a" }
 
+        val sleepSource = samples.firstOrNull()?.sourceRevision?.source?.name
+
         return SleepSummary(
             totalMinutes = asleep,
             deepMinutes = deep,
@@ -433,7 +435,8 @@ class IosHealthKitDataSource : HealthDataSource {
             bedtimeLabel = timeFmt.stringFromDate(samples.first().startDate),
             wakeLabel = timeFmt.stringFromDate(samples.last().endDate),
             efficiencyPercent = efficiency.coerceIn(0, 100),
-            stages = segments
+            stages = segments,
+            sourceApp = sleepSource
         )
     }
 
@@ -474,7 +477,8 @@ class IosHealthKitDataSource : HealthDataSource {
                         caloriesKcal = cals,
                         distanceKm = distKm,
                         avgHeartRateBpm = null,
-                        trainingLoad = (mins * 1.4).roundToInt()
+                        trainingLoad = (mins * 1.4).roundToInt(),
+                        sourceApp = w.sourceRevision.source.name
                     )
                 }
                 if (cont.isActive) cont.resume(list)

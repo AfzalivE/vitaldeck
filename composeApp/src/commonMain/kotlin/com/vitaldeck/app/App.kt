@@ -160,6 +160,7 @@ fun VitalDeckApp() {
                             periodOffset = uiState.historyOffset,
                             historyData = uiState.historyData,
                             isLoading = uiState.isHistoryLoading,
+                            recentSleepSessions = uiState.snapshot.sleepSummary.recentSessions,
                             onBack = stateHolder::closeMetricDetail,
                             onSelectRange = stateHolder::selectHistoryRange,
                             onStepPeriod = stateHolder::stepHistoryPeriod,

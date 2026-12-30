@@ -34,8 +34,10 @@ import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -44,13 +46,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.vitaldeck.app.domain.model.DashboardTab
 import com.vitaldeck.app.domain.model.DashboardWidget
 import com.vitaldeck.app.domain.model.GadgetbridgeStatus
 import com.vitaldeck.app.domain.model.HealthPermissionState
 import com.vitaldeck.app.domain.model.VisualPreset
+import com.vitaldeck.app.domain.model.WidgetType
 import com.vitaldeck.app.state.VitalDeckUiState
 import com.vitaldeck.app.ui.components.HealthWidgetCard
 import com.vitaldeck.app.ui.theme.LocalVitalDeckTokens
@@ -94,7 +99,7 @@ fun DashboardScreen(
     onSelectTab: (String) -> Unit,
     onToggleEditMode: () -> Unit,
     onRefreshHealth: () -> Unit,
-    onWidgetClick: (com.vitaldeck.app.domain.model.WidgetType) -> Unit,
+    onWidgetClick: (WidgetType) -> Unit,
     onQuickSyncGadgetbridge: () -> Unit,
     onTriggerGadgetbridgeExport: () -> Unit,
     onOpenGadgetbridgeHub: () -> Unit,
@@ -120,7 +125,6 @@ fun DashboardScreen(
             .fillMaxSize()
             .background(tokens.canvasBackground)
             .statusBarsPadding()
-            .navigationBarsPadding()
     ) {
         // Top Header
         Row(
@@ -135,10 +139,11 @@ fun DashboardScreen(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
-                    text = "VitalDeck",
+                    text = activeTab.title,
                     style = MaterialTheme.typography.headlineMedium,
                     color = tokens.textPrimary,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -163,7 +168,7 @@ fun DashboardScreen(
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onOpenGadgetbridgeHub, modifier = Modifier.size(40.dp)) {
                     Icon(
                         imageVector = if (gadgetbridgeStatus.isSyncing) Icons.Rounded.Sync else Icons.Rounded.Watch,
@@ -195,70 +200,8 @@ fun DashboardScreen(
             }
         }
 
-        // Scrollable Custom Multi-Tab Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            uiState.config.tabs.forEach { tab ->
-                val selected = tab.id == activeTab.id
-                Surface(
-                    onClick = { onSelectTab(tab.id) },
-                    shape = RoundedCornerShape(20.dp),
-                    color = if (selected) tokens.accentPrimary else tokens.cardBackground,
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (selected) tokens.accentPrimary else tokens.cardBorder
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = tabIconVector(tab.icon),
-                            contentDescription = null,
-                            tint = if (selected) MaterialTheme.colorScheme.onPrimary else tokens.textSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = tab.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = if (selected) MaterialTheme.colorScheme.onPrimary else tokens.textPrimary,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-
-            // Manage / Add custom tabs button
-            Surface(
-                onClick = onOpenTabManager,
-                shape = CircleShape,
-                color = tokens.cardElevated,
-                border = BorderStroke(1.dp, tokens.cardBorder)
-            ) {
-                Box(
-                    modifier = Modifier.size(36.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = "Manage custom tabs",
-                        tint = tokens.accentPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-        }
-
         if (uiState.isRefreshing) {
-            androidx.compose.material3.LinearProgressIndicator(
+            LinearProgressIndicator(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 2.dp)
@@ -367,7 +310,6 @@ fun DashboardScreen(
                         }
                     }
 
-                    // Instant style switcher pills
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -403,14 +345,16 @@ fun DashboardScreen(
             }
         }
 
-        // Main Adaptive Dashboard Grid
+        // Main Adaptive Dashboard Grid (takes remaining height above Bottom Navigation Bar)
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = 8.dp,
-                bottom = 28.dp
+                top = 6.dp,
+                bottom = 20.dp
             ),
             verticalArrangement = Arrangement.spacedBy(tokens.gridSpacing)
         ) {
@@ -538,6 +482,124 @@ fun DashboardScreen(
                 }
             }
         }
+
+        // Bottom Navigation Bar for User-Defined Custom Tabs
+        VitalDeckBottomNavBar(
+            tabs = uiState.config.tabs,
+            activeTabId = activeTab.id,
+            onSelectTab = onSelectTab,
+            onOpenTabManager = onOpenTabManager
+        )
+    }
+}
+
+@Composable
+private fun VitalDeckBottomNavBar(
+    tabs: List<DashboardTab>,
+    activeTabId: String,
+    onSelectTab: (String) -> Unit,
+    onOpenTabManager: () -> Unit
+) {
+    val tokens = LocalVitalDeckTokens.current
+    val scrollable = tabs.size > 4
+
+    Surface(
+        color = tokens.cardBackground,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.navigationBarsPadding()) {
+            HorizontalDivider(thickness = 0.8.dp, color = tokens.cardBorder)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (scrollable) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = if (scrollable) Arrangement.spacedBy(4.dp) else Arrangement.SpaceEvenly
+            ) {
+                tabs.forEach { tab ->
+                    val selected = tab.id == activeTabId
+                    BottomNavItem(
+                        tab = tab,
+                        selected = selected,
+                        onClick = { onSelectTab(tab.id) },
+                        modifier = if (scrollable) Modifier.width(82.dp) else Modifier.weight(1f)
+                    )
+                }
+
+                // Manage / Add custom tabs button right in the bottom bar
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(onClick = onOpenTabManager)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 36.dp, height = 28.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(tokens.cardElevated),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Manage custom tabs",
+                            tint = tokens.accentPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Text(
+                        text = "Tabs",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.textMuted,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BottomNavItem(
+    tab: DashboardTab,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tokens = LocalVitalDeckTokens.current
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 52.dp, height = 28.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (selected) tokens.accentPrimary.copy(alpha = 0.18f) else Color.Transparent),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = tabIconVector(tab.icon),
+                contentDescription = tab.title,
+                tint = if (selected) tokens.accentPrimary else tokens.textMuted,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Text(
+            text = tab.title,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) tokens.accentPrimary else tokens.textSecondary,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

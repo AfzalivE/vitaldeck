@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,11 +43,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vitaldeck.app.domain.model.HistoryRange
 import com.vitaldeck.app.domain.model.MetricHistoryData
+import com.vitaldeck.app.domain.model.SleepSessionDetail
 import com.vitaldeck.app.domain.model.WidgetType
 import com.vitaldeck.app.ui.components.BarTrendChart
+import com.vitaldeck.app.ui.components.FormatUtils
 import com.vitaldeck.app.ui.components.SmoothTrendLineChart
 import com.vitaldeck.app.ui.theme.LocalVitalDeckTokens
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MetricDetailScreen(
     metric: WidgetType,
@@ -55,6 +60,7 @@ fun MetricDetailScreen(
     periodOffset: Int,
     historyData: MetricHistoryData?,
     isLoading: Boolean,
+    recentSleepSessions: List<SleepSessionDetail> = emptyList(),
     onBack: () -> Unit,
     onSelectRange: (HistoryRange) -> Unit,
     onStepPeriod: (Int) -> Unit,
@@ -104,10 +110,18 @@ fun MetricDetailScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val detectedApps = historyData?.sourceApps.orEmpty()
+                    val headerSub = when {
+                        isDemoMode -> "Demo Mode"
+                        detectedApps.isNotEmpty() -> "$sourceLabel • ${detectedApps.joinToString(", ")}"
+                        else -> sourceLabel
+                    }
                     Text(
-                        text = if (isDemoMode) "Demo Mode" else sourceLabel,
+                        text = headerSub,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isDemoMode) tokens.cardioLoadColor else accent
+                        color = if (isDemoMode) tokens.cardioLoadColor else accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -250,7 +264,7 @@ fun MetricDetailScreen(
                                 }
                             }
 
-                            // Summary stats row (Avg / Min / Max)
+                            // Summary stats row (Avg / Low / High)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -260,7 +274,18 @@ fun MetricDetailScreen(
                                 SummaryStatTile("High", historyData.maxLabel, tokens.readinessColor, Modifier.weight(1f))
                             }
 
-                            Spacer(Modifier.height(4.dp))
+                            if (historyData.sourceApps.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    historyData.sourceApps.forEach { app ->
+                                        SourceAppPill(name = app, accent = accent)
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(2.dp))
 
                             if (!historyData.hasData) {
                                 Box(
@@ -302,6 +327,67 @@ fun MetricDetailScreen(
                                     highlightLastBar = periodOffset == 0,
                                     height = 156.dp
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Recent Sleep Sessions breakdown (shows ALL sessions & their source apps if multiple exist)
+            if (metric == WidgetType.SLEEP_STAGES && recentSleepSessions.isNotEmpty() && periodOffset == 0) {
+                item {
+                    Text(
+                        text = "Latest Sleep Sessions (${recentSleepSessions.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = tokens.textSecondary,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+                items(recentSleepSessions, key = { it.id }) { session ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = tokens.cardBackground,
+                        border = BorderStroke(tokens.cardBorderWidth, tokens.cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${session.bedtimeLabel} → ${session.wakeLabel}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = tokens.textPrimary
+                                )
+                                Text(
+                                    text = FormatUtils.formatDurationMinutes(session.asleepMinutes),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = accent,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Deep ${FormatUtils.formatDurationMinutes(session.deepMinutes)} • " +
+                                        "REM ${FormatUtils.formatDurationMinutes(session.remMinutes)} • " +
+                                        "Awake ${FormatUtils.formatDurationMinutes(session.awakeMinutes)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.textSecondary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (session.sourceApp != null) {
+                                    Spacer(Modifier.width(8.dp))
+                                    SourceAppPill(name = session.sourceApp, accent = accent)
+                                }
                             }
                         }
                     }
@@ -359,15 +445,22 @@ fun MetricDetailScreen(
                                         .clip(CircleShape)
                                         .background(accent)
                                 )
-                                Column {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
                                         text = entry.detailLabel,
                                         style = MaterialTheme.typography.titleSmall,
                                         color = tokens.textPrimary
                                     )
-                                    if (entry.subtitle.isNotBlank()) {
+                                    val subLine = buildString {
+                                        if (entry.subtitle.isNotBlank()) append(entry.subtitle)
+                                        if (!entry.sourceApp.isNullOrBlank()) {
+                                            if (isNotEmpty()) append(" • ")
+                                            append(entry.sourceApp)
+                                        }
+                                    }
+                                    if (subLine.isNotEmpty()) {
                                         Text(
-                                            text = entry.subtitle,
+                                            text = subLine,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = tokens.textMuted,
                                             maxLines = 1,
@@ -390,6 +483,24 @@ fun MetricDetailScreen(
 
             item { Spacer(Modifier.height(20.dp)) }
         }
+    }
+}
+
+@Composable
+private fun SourceAppPill(name: String, accent: Color) {
+    val tokens = LocalVitalDeckTokens.current
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(tokens.cardElevated)
+            .padding(horizontal = 8.dp, vertical = 3.dp)
+    ) {
+        Text(
+            text = "Source: $name",
+            style = MaterialTheme.typography.labelSmall,
+            color = accent,
+            maxLines = 1
+        )
     }
 }
 

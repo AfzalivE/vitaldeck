@@ -132,6 +132,31 @@ fun HealthWidgetCard(
                     onOpenManager = onOpenGadgetbridgeSheet
                 )
             }
+
+            val sourceApp = snapshot.metricSources[widget.type]
+            if (sourceApp != null && widget.type != WidgetType.GADGETBRIDGE_SYNC && widget.size != WidgetSize.COMPACT) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Source: $sourceApp",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (widget.type == WidgetType.SLEEP_STAGES && snapshot.sleepSummary.recentSessions.size > 1) {
+                        Text(
+                            text = "${snapshot.sleepSummary.recentSessions.size} sessions",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.sleepColor
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -832,9 +857,11 @@ private fun RecentWorkoutsWidgetContent(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = w.startLabel,
+                        text = if (w.sourceApp != null) "${w.startLabel} • ${w.sourceApp}" else w.startLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = tokens.textMuted
+                        color = tokens.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Column(horizontalAlignment = Alignment.End) {

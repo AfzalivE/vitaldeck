@@ -2,7 +2,9 @@ package com.vitaldeck.app.data
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
@@ -20,6 +22,7 @@ import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.Vo2MaxRecord
 import androidx.health.connect.client.records.WeightRecord
+import androidx.health.connect.client.records.metadata.DataOrigin
 import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
@@ -30,12 +33,14 @@ import com.vitaldeck.app.domain.model.HealthPlatform
 import com.vitaldeck.app.domain.model.HistoryEntry
 import com.vitaldeck.app.domain.model.HistoryRange
 import com.vitaldeck.app.domain.model.MetricHistoryData
+import com.vitaldeck.app.domain.model.SleepSessionDetail
 import com.vitaldeck.app.domain.model.SleepStageSegment
 import com.vitaldeck.app.domain.model.SleepStageType
 import com.vitaldeck.app.domain.model.SleepSummary
 import com.vitaldeck.app.domain.model.TrendPoint
 import com.vitaldeck.app.domain.model.WidgetType
 import com.vitaldeck.app.domain.model.WorkoutSession
+import com.vitaldeck.app.ui.components.FormatUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -51,12 +56,14 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
 /**
  * High-performance native Android Health Connect integration (SDK 1.1.0).
- * Uses parallel coroutine async queries and single-IPC AggregateGroupByPeriodRequest
- * to keep cold-start reads and multi-year history scrubbing fast.
+ * - Parallelizes all reads with coroutineScope/async and batches trends via AggregateGroupByPeriod.
+ * - Uses exact-second, overlap-deduplicated sleep stage parsing and primary-night session selection.
+ * - Resolves Health Connect DataOrigin package names to human-readable Android app names.
  */
 class AndroidHealthConnectDataSource(
     private val context: Context,
@@ -64,6 +71,7 @@ class AndroidHealthConnectDataSource(
 ) : HealthDataSource {
 
     override val platform: HealthPlatform = HealthPlatform.ANDROID_HEALTH_CONNECT
+    private val appLabelCache = ConcurrentHashMap<String, String>()
 
     companion object {
         val REQUIRED_PERMISSIONS: Set<String> = setOf(
@@ -83,6 +91,67 @@ class AndroidHealthConnectDataSource(
             HealthPermission.getReadPermission(BodyFatRecord::class),
             HealthPermission.getReadPermission(HydrationRecord::class)
         )
+
+        private val KNOWN_APP_LABELS = mapOf(
+            "nodomain.freeyourgadget.gadgetbridge" to "Gadgetbridge",
+            "nodomain.freeyourgadget.gadgetbridge.nightly" to "Gadgetbridge",
+            "nodomain.freeyourgadget.gadgetbridge.nightly_nopebble" to "Gadgetbridge",
+            "nodomain.freeyourgadget.gadgetbridge.debug" to "Gadgetbridge",
+            "com.espruino.gadgetbridge.banglejs" to "Gadgetbridge",
+            "com.espruino.gadgetbridge.banglejs.nightly" to "Gadgetbridge",
+            "com.google.android.apps.fitness" to "Google Fit",
+            "com.google.android.apps.healthdata" to "Health Connect",
+            "com.fitbit.FitbitMobile" to "Fitbit",
+            "com.sec.android.app.shealth" to "Samsung Health",
+            "com.garmin.android.apps.connectmobile" to "Garmin Connect",
+            "com.ouraring.oura" to "Oura",
+            "com.urbandroid.sleep" to "Sleep as Android",
+            "com.strava" to "Strava",
+            "com.mi.health" to "Mi Fitness",
+            "com.xiaomi.hm.health" to "Zepp Life",
+            "com.huami.watch.hmwatchmanager" to "Zepp",
+            "com.withings.wiscale2" to "Withings",
+            "com.coros.coros" to "COROS",
+            "com.whoop.android" to "WHOOP",
+            "com.polar.beat" to "Polar Beat",
+            "com.polar.polarflow" to "Polar Flow",
+            "com.hevy" to "Hevy",
+            "com.myfitnesspal.android" to "MyFitnessPal",
+            "com.cronometer.android.gold" to "Cronometer",
+            "com.samsung.android.wear.shealth" to "Samsung Health",
+            "com.google.android.wearable.healthservices" to "Wear OS Health"
+        )
+    }
+
+    private fun resolveAppLabel(packageName: String?): String? {
+        if (packageName.isNullOrBlank()) return null
+        return appLabelCache.getOrPut(packageName) {
+            KNOWN_APP_LABELS[packageName]?.let { return@getOrPut it }
+            if (packageName.contains("gadgetbridge", ignoreCase = true)) {
+                return@getOrPut "Gadgetbridge"
+            }
+            val pm = context.packageManager
+            val fromPm = runCatching {
+                val appInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getApplicationInfo(packageName, 0)
+                }
+                pm.getApplicationLabel(appInfo)?.toString()?.takeIf { it.isNotBlank() }
+            }.getOrNull()
+
+            fromPm ?: packageName
+                .substringAfterLast('.')
+                .replace('_', ' ')
+                .replace('-', ' ')
+                .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
+        }
+    }
+
+    private fun resolveOriginsLabel(origins: Collection<DataOrigin>): String? {
+        val names = origins.mapNotNull { resolveAppLabel(it.packageName) }.distinct()
+        return names.take(2).joinToString(" • ").takeIf { it.isNotBlank() }
     }
 
     private fun getClientOrNull(): HealthConnectClient? {
@@ -154,7 +223,8 @@ class AndroidHealthConnectDataSource(
         val today = LocalDate.now(zone)
         val startOfDay = today.atStartOfDay(zone).toInstant()
         val now = Instant.now()
-        val sleepWindowStart = startOfDay.minus(Duration.ofHours(10))
+        // Query a 36h window for sleep so late-evening starts or early-morning wakes are captured accurately.
+        val sleepWindowStart = startOfDay.minus(Duration.ofHours(16))
         val sevenDaysAgo = today.minusDays(6).atStartOfDay(zone).toInstant()
         val thirtyDaysAgo = now.minus(Duration.ofDays(30))
 
@@ -163,7 +233,6 @@ class AndroidHealthConnectDataSource(
         val sleepRange = TimeRangeFilter.between(sleepWindowStart, now)
         val monthRange = TimeRangeFilter.between(thirtyDaysAgo, now)
 
-        // Fire all Health Connect queries concurrently instead of sequentially!
         coroutineScope {
             val todayAggDef = async {
                 runCatching {
@@ -202,18 +271,21 @@ class AndroidHealthConnectDataSource(
                 ?.inKilocalories?.roundToInt()?.takeIf { it > 0 } ?: (if (activeCals > 0) 1550 + activeCals else 0)
             val distanceKm = todayAgg?.get(DistanceRecord.DISTANCE_TOTAL)?.inKilometers ?: 0.0
             val hydrationLiters = todayAgg?.get(HydrationRecord.VOLUME_TOTAL)?.inLiters ?: 0.0
+            val aggSourceLabel = todayAgg?.dataOrigins?.let { resolveOriginsLabel(it) }
 
             val hrRecords = hrDef.await()
+            val hrSource = resolveOriginsLabel(hrRecords.map { it.metadata.dataOrigin })
             val allHrSamples = hrRecords.flatMap { it.samples }.sortedBy { it.time }
             val currentHr = allHrSamples.lastOrNull()?.beatsPerMinute?.toInt() ?: 0
             val minHr = allHrSamples.minOfOrNull { it.beatsPerMinute.toInt() } ?: 0
             val maxHr = allHrSamples.maxOfOrNull { it.beatsPerMinute.toInt() } ?: 0
             val hrTrend = buildHourlyHeartRateTrend(allHrSamples, zone)
 
-            val rhrRecords = rhrDef.await()
+            val rhrRecords = rhrDef.await().sortedBy { it.time }
             val restingHr = rhrRecords.lastOrNull()?.beatsPerMinute?.toInt() ?: minHr
 
-            val hrvRecords = hrvDef.await()
+            val hrvRecords = hrvDef.await().sortedBy { it.time }
+            val hrvSource = resolveOriginsLabel(hrvRecords.map { it.metadata.dataOrigin })
             val latestHrv = hrvRecords.lastOrNull()?.heartRateVariabilityMillis ?: 0.0
             val baselineHrv = if (hrvRecords.isNotEmpty()) {
                 hrvRecords.map { it.heartRateVariabilityMillis }.average()
@@ -231,17 +303,32 @@ class AndroidHealthConnectDataSource(
                 TrendPoint(label, if (values.isNotEmpty()) values.average() else 0.0)
             }
 
-            val sleepSummary = parseSleepSummary(sleepDef.await().lastOrNull(), zone)
-            val spo2 = spo2Def.await().lastOrNull()?.percentage?.value ?: 0.0
-            val respRate = respDef.await().lastOrNull()?.rate ?: 0.0
-            val vo2Max = vo2Def.await().lastOrNull()?.vo2MillilitersPerMinuteKilogram ?: 0.0
-            val weightKg = weightDef.await().lastOrNull()?.weight?.inKilograms
-            val bodyFat = bodyFatDef.await().lastOrNull()?.percentage?.value
+            // Accurately select last night's primary sleep session (never a short nap or arbitrary unsorted record)
+            val sleepRecords = sleepDef.await()
+            val sleepSummary = selectPrimarySleepSummary(sleepRecords, startOfDay, zone)
+
+            val spo2Records = spo2Def.await().sortedBy { it.time }
+            val spo2 = spo2Records.lastOrNull()?.percentage?.value ?: 0.0
+            val spo2Source = resolveOriginsLabel(spo2Records.map { it.metadata.dataOrigin })
+
+            val respRecords = respDef.await().sortedBy { it.time }
+            val respRate = respRecords.lastOrNull()?.rate ?: 0.0
+
+            val vo2Records = vo2Def.await().sortedBy { it.time }
+            val vo2Max = vo2Records.lastOrNull()?.vo2MillilitersPerMinuteKilogram ?: 0.0
+
+            val weightRecords = weightDef.await().sortedBy { it.time }
+            val weightKg = weightRecords.lastOrNull()?.weight?.inKilograms
+            val bodySource = resolveOriginsLabel(weightRecords.map { it.metadata.dataOrigin })
+
+            val bodyFat = bodyFatDef.await().sortedBy { it.time }.lastOrNull()?.percentage?.value
 
             val exercises = exercisesDef.await().sortedByDescending { it.startTime }
+            val workoutSource = resolveOriginsLabel(exercises.map { it.metadata.dataOrigin })
             val timeFmt = DateTimeFormatter.ofPattern("MMM d • h:mm a", Locale.getDefault())
             val workoutList = exercises.take(5).mapIndexed { index, session ->
-                val mins = Duration.between(session.startTime, session.endTime).toMinutes().toInt().coerceAtLeast(1)
+                val mins = (Duration.between(session.startTime, session.endTime).seconds / 60.0)
+                    .roundToInt().coerceAtLeast(1)
                 WorkoutSession(
                     id = session.metadata.id.ifBlank { "hc_$index" },
                     title = session.title?.takeIf { it.isNotBlank() } ?: mapExerciseType(session.exerciseType),
@@ -251,20 +338,21 @@ class AndroidHealthConnectDataSource(
                     caloriesKcal = (mins * 8.2).roundToInt(),
                     distanceKm = null,
                     avgHeartRateBpm = null,
-                    trainingLoad = (mins * 1.4).roundToInt()
+                    trainingLoad = (mins * 1.4).roundToInt(),
+                    sourceApp = resolveAppLabel(session.metadata.dataOrigin.packageName)
                 )
             }
 
             val todayActiveMinutes = exercises
                 .filter { !it.startTime.isBefore(startOfDay) }
-                .sumOf { Duration.between(it.startTime, it.endTime).toMinutes().toInt() }
+                .sumOf { (Duration.between(it.startTime, it.endTime).seconds / 60.0).roundToInt() }
                 .coerceAtLeast(steps / 180)
 
             val weeklyStepsMap = weeklyStepsDef.await()
             val weeklySteps = (6 downTo 0).map { offset ->
                 val day = today.minusDays(offset.toLong())
                 val label = day.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())
-                val count = if (offset == 0 && steps > 0) steps.toDouble() else (weeklyStepsMap[day]?.toDouble() ?: 0.0)
+                val count = if (offset == 0 && steps > 0) steps.toDouble() else (weeklyStepsMap[day]?.first?.toDouble() ?: 0.0)
                 TrendPoint(label, count)
             }
 
@@ -283,6 +371,27 @@ class AndroidHealthConnectDataSource(
                 30
             } else {
                 0
+            }
+
+            val metricSources = buildMap<WidgetType, String> {
+                aggSourceLabel?.let {
+                    put(WidgetType.STEPS_CARD, it)
+                    put(WidgetType.ACTIVITY_RINGS, it)
+                    put(WidgetType.CARDIO_LOAD, it)
+                }
+                hrSource?.let { put(WidgetType.HEART_RATE, it) }
+                sleepSummary.sourceApp?.let { put(WidgetType.SLEEP_STAGES, it) }
+                hrvSource?.let {
+                    put(WidgetType.HRV_STATUS, it)
+                    put(WidgetType.STRESS_LEVEL, it)
+                }
+                spo2Source?.let { put(WidgetType.SPO2_RESPIRATION, it) }
+                bodySource?.let { put(WidgetType.BODY_COMPOSITION, it) }
+                workoutSource?.let { put(WidgetType.RECENT_WORKOUTS, it) }
+                (sleepSummary.sourceApp ?: hrvSource ?: hrSource)?.let {
+                    put(WidgetType.READINESS_GAUGE, it)
+                    put(WidgetType.BODY_BATTERY, it)
+                }
             }
 
             DailyHealthSnapshot(
@@ -318,19 +427,175 @@ class AndroidHealthConnectDataSource(
                 hydrationLiters = hydrationLiters,
                 recentWorkouts = workoutList,
                 weeklySteps = weeklySteps,
-                weeklyCardioLoad = weeklyCardio
+                weeklyCardioLoad = weeklyCardio,
+                metricSources = metricSources
             )
         }
     }
 
+    private data class ParsedSleepSession(
+        val record: SleepSessionRecord,
+        val detail: SleepSessionDetail,
+        val stages: List<SleepStageSegment>,
+        val hasDetailedStages: Boolean
+    )
+
     /**
-     * Fetches daily step totals across a date range in a single Health Connect IPC call.
+     * Parses a single Health Connect SleepSessionRecord using exact-second accumulation
+     * and overlap deduplication so sub-minute stage records never drift or double-count.
      */
+    private fun parseSingleSleepSession(
+        session: SleepSessionRecord,
+        zone: ZoneId
+    ): ParsedSleepSession {
+        val fmt = DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault())
+        val totalSpanSec = Duration.between(session.startTime, session.endTime).seconds.coerceAtLeast(0L)
+        val sourceApp = resolveAppLabel(session.metadata.dataOrigin.packageName)
+
+        var deepSec = 0L
+        var remSec = 0L
+        var lightSec = 0L
+        var sleepingSec = 0L
+        var awakeSec = 0L
+        val segments = mutableListOf<SleepStageSegment>()
+
+        // Sort stages chronologically and deduplicate any overlapping intervals
+        val sortedStages = session.stages.sortedBy { it.startTime }
+        var cursor = session.startTime
+
+        sortedStages.forEach { st ->
+            val clampedStart = maxOf(st.startTime, session.startTime, cursor)
+            val clampedEnd = minOf(st.endTime, session.endTime)
+            if (!clampedEnd.isAfter(clampedStart)) return@forEach
+
+            val sec = Duration.between(clampedStart, clampedEnd).seconds
+            cursor = clampedEnd
+
+            val mappedType = when (st.stage) {
+                SleepSessionRecord.STAGE_TYPE_DEEP -> {
+                    deepSec += sec
+                    SleepStageType.DEEP
+                }
+                SleepSessionRecord.STAGE_TYPE_REM -> {
+                    remSec += sec
+                    SleepStageType.REM
+                }
+                SleepSessionRecord.STAGE_TYPE_AWAKE,
+                SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED,
+                SleepSessionRecord.STAGE_TYPE_OUT_OF_BED -> {
+                    awakeSec += sec
+                    SleepStageType.AWAKE
+                }
+                SleepSessionRecord.STAGE_TYPE_SLEEPING,
+                SleepSessionRecord.STAGE_TYPE_UNKNOWN -> {
+                    sleepingSec += sec
+                    SleepStageType.LIGHT
+                }
+                else -> {
+                    lightSec += sec
+                    SleepStageType.LIGHT
+                }
+            }
+            val segMins = (sec / 60.0).roundToInt().coerceAtLeast(1)
+            val last = segments.lastOrNull()
+            if (last != null && last.stage == mappedType) {
+                segments[segments.lastIndex] = last.copy(durationMinutes = last.durationMinutes + segMins)
+            } else {
+                segments.add(SleepStageSegment(mappedType, segMins))
+            }
+        }
+
+        val recordedSec = deepSec + remSec + lightSec + sleepingSec + awakeSec
+        val asleepSec = when {
+            sortedStages.isEmpty() -> totalSpanSec
+            // If stages cover < 85% of the session (e.g. an app only logs awake gaps),
+            // treat un-staged session span as asleep so total duration matches Health Connect.
+            recordedSec < (totalSpanSec * 0.85).toLong() ->
+                (totalSpanSec - awakeSec).coerceAtLeast(deepSec + remSec + lightSec + sleepingSec)
+            else -> deepSec + remSec + lightSec + sleepingSec
+        }
+
+        val deepMin = (deepSec / 60.0).roundToInt()
+        val remMin = (remSec / 60.0).roundToInt()
+        val awakeMin = (awakeSec / 60.0).roundToInt()
+        val asleepMin = (asleepSec / 60.0).roundToInt()
+        val lightMin = (asleepMin - deepMin - remMin).coerceAtLeast(0)
+
+        val efficiency = if (totalSpanSec > 0L) {
+            ((asleepSec * 100.0) / totalSpanSec.toDouble()).roundToInt().coerceIn(0, 100)
+        } else {
+            0
+        }
+
+        val detail = SleepSessionDetail(
+            id = session.metadata.id.ifBlank { "${session.startTime.toEpochMilli()}_${session.endTime.toEpochMilli()}" },
+            bedtimeLabel = session.startTime.atZone(zone).format(fmt),
+            wakeLabel = session.endTime.atZone(zone).format(fmt),
+            asleepMinutes = asleepMin,
+            awakeMinutes = awakeMin,
+            deepMinutes = deepMin,
+            remMinutes = remMin,
+            lightMinutes = lightMin,
+            efficiencyPercent = efficiency,
+            sourceApp = sourceApp
+        )
+
+        return ParsedSleepSession(
+            record = session,
+            detail = detail,
+            stages = segments,
+            hasDetailedStages = deepMin > 0 || remMin > 0
+        )
+    }
+
+    /**
+     * Selects last night's primary sleep session (preferring sessions ending today/last night
+     * with the longest true asleep duration, rather than picking an arbitrary nap or secondary app fragment).
+     */
+    private fun selectPrimarySleepSummary(
+        records: List<SleepSessionRecord>,
+        startOfToday: Instant,
+        zone: ZoneId
+    ): SleepSummary {
+        if (records.isEmpty()) {
+            return SleepSummary(0, 0, 0, 0, 0, "--", "--", 0, emptyList())
+        }
+
+        val parsed = records.map { parseSingleSleepSession(it, zone) }
+        val wakeCutoff = startOfToday.minus(Duration.ofHours(2))
+        val overnightCandidates = parsed.filter { !it.record.endTime.isBefore(wakeCutoff) }
+            .ifEmpty { parsed }
+
+        val primary = overnightCandidates.maxWith(
+            compareBy<ParsedSleepSession> { it.detail.asleepMinutes }
+                .thenBy { if (it.hasDetailedStages) 1 else 0 }
+                .thenBy { it.record.endTime }
+        )
+
+        val recentDetails = parsed
+            .sortedByDescending { it.record.endTime }
+            .map { it.detail }
+
+        return SleepSummary(
+            totalMinutes = primary.detail.asleepMinutes,
+            deepMinutes = primary.detail.deepMinutes,
+            remMinutes = primary.detail.remMinutes,
+            lightMinutes = primary.detail.lightMinutes,
+            awakeMinutes = primary.detail.awakeMinutes,
+            bedtimeLabel = primary.detail.bedtimeLabel,
+            wakeLabel = primary.detail.wakeLabel,
+            efficiencyPercent = primary.detail.efficiencyPercent,
+            stages = primary.stages,
+            sourceApp = primary.detail.sourceApp,
+            recentSessions = recentDetails
+        )
+    }
+
     private suspend fun fetchDailyStepsGrouped(
         client: HealthConnectClient,
         startDate: LocalDate,
         endDateExclusive: LocalDate
-    ): Map<LocalDate, Long> = runCatching {
+    ): Map<LocalDate, Pair<Long, String?>> = runCatching {
         val response = client.aggregateGroupByPeriod(
             AggregateGroupByPeriodRequest(
                 metrics = setOf(StepsRecord.COUNT_TOTAL),
@@ -342,7 +607,10 @@ class AndroidHealthConnectDataSource(
             )
         )
         response.associate { bucket ->
-            bucket.startTime.toLocalDate() to (bucket.result[StepsRecord.COUNT_TOTAL] ?: 0L)
+            bucket.startTime.toLocalDate() to Pair(
+                bucket.result[StepsRecord.COUNT_TOTAL] ?: 0L,
+                resolveOriginsLabel(bucket.result.dataOrigins)
+            )
         }
     }.getOrDefault(emptyMap())
 
@@ -350,7 +618,7 @@ class AndroidHealthConnectDataSource(
         client: HealthConnectClient,
         startYm: YearMonth,
         endYmExclusive: YearMonth
-    ): Map<YearMonth, Long> = runCatching {
+    ): Map<YearMonth, Pair<Long, String?>> = runCatching {
         val response = client.aggregateGroupByPeriod(
             AggregateGroupByPeriodRequest(
                 metrics = setOf(StepsRecord.COUNT_TOTAL),
@@ -362,7 +630,10 @@ class AndroidHealthConnectDataSource(
             )
         )
         response.associate { bucket ->
-            YearMonth.from(bucket.startTime.toLocalDate()) to (bucket.result[StepsRecord.COUNT_TOTAL] ?: 0L)
+            YearMonth.from(bucket.startTime.toLocalDate()) to Pair(
+                bucket.result[StepsRecord.COUNT_TOTAL] ?: 0L,
+                resolveOriginsLabel(bucket.result.dataOrigins)
+            )
         }
     }.getOrDefault(emptyMap())
 
@@ -370,7 +641,7 @@ class AndroidHealthConnectDataSource(
         client: HealthConnectClient,
         startDate: LocalDate,
         endDateExclusive: LocalDate
-    ): Map<LocalDate, Double> = runCatching {
+    ): Map<LocalDate, Pair<Double, String?>> = runCatching {
         val response = client.aggregateGroupByPeriod(
             AggregateGroupByPeriodRequest(
                 metrics = setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL),
@@ -382,9 +653,10 @@ class AndroidHealthConnectDataSource(
             )
         )
         response.associate { bucket ->
-            bucket.startTime.toLocalDate() to (
-                bucket.result[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories ?: 0.0
-                )
+            bucket.startTime.toLocalDate() to Pair(
+                bucket.result[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories ?: 0.0,
+                resolveOriginsLabel(bucket.result.dataOrigins)
+            )
         }
     }.getOrDefault(emptyMap())
 
@@ -392,7 +664,7 @@ class AndroidHealthConnectDataSource(
         client: HealthConnectClient,
         startYm: YearMonth,
         endYmExclusive: YearMonth
-    ): Map<YearMonth, Double> = runCatching {
+    ): Map<YearMonth, Pair<Double, String?>> = runCatching {
         val response = client.aggregateGroupByPeriod(
             AggregateGroupByPeriodRequest(
                 metrics = setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL),
@@ -404,27 +676,30 @@ class AndroidHealthConnectDataSource(
             )
         )
         response.associate { bucket ->
-            YearMonth.from(bucket.startTime.toLocalDate()) to (
-                bucket.result[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories ?: 0.0
-                )
+            YearMonth.from(bucket.startTime.toLocalDate()) to Pair(
+                bucket.result[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories ?: 0.0,
+                resolveOriginsLabel(bucket.result.dataOrigins)
+            )
         }
     }.getOrDefault(emptyMap())
 
-    private suspend fun safeAggregateLong(
+    private suspend fun safeAggregateLongWithSource(
         client: HealthConnectClient,
         metric: androidx.health.connect.client.aggregate.AggregateMetric<Long>,
         filter: TimeRangeFilter
-    ): Long? = runCatching {
-        client.aggregate(AggregateRequest(setOf(metric), filter))[metric]
-    }.getOrNull()
+    ): Pair<Long, String?> = runCatching {
+        val res = client.aggregate(AggregateRequest(setOf(metric), filter))
+        Pair(res[metric] ?: 0L, resolveOriginsLabel(res.dataOrigins))
+    }.getOrDefault(Pair(0L, null))
 
-    private suspend fun safeAggregateEnergyKcal(
+    private suspend fun safeAggregateEnergyWithSource(
         client: HealthConnectClient,
         metric: androidx.health.connect.client.aggregate.AggregateMetric<androidx.health.connect.client.units.Energy>,
         filter: TimeRangeFilter
-    ): Int = runCatching {
-        client.aggregate(AggregateRequest(setOf(metric), filter))[metric]?.inKilocalories?.roundToInt() ?: 0
-    }.getOrDefault(0)
+    ): Pair<Double, String?> = runCatching {
+        val res = client.aggregate(AggregateRequest(setOf(metric), filter))
+        Pair(res[metric]?.inKilocalories ?: 0.0, resolveOriginsLabel(res.dataOrigins))
+    }.getOrDefault(Pair(0.0, null))
 
     private suspend fun <T : androidx.health.connect.client.records.Record> safeReadRecords(
         client: HealthConnectClient,
@@ -452,63 +727,6 @@ class AndroidHealthConnectDataSource(
                 }
                 TrendPoint(label, list.map { it.beatsPerMinute.toDouble() }.average())
             }
-    }
-
-    private fun parseSleepSummary(session: SleepSessionRecord?, zone: ZoneId): SleepSummary {
-        if (session == null) {
-            return SleepSummary(0, 0, 0, 0, 0, "--", "--", 0, emptyList())
-        }
-        val fmt = DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault())
-        val totalSpan = Duration.between(session.startTime, session.endTime).toMinutes().toInt().coerceAtLeast(0)
-        var deep = 0
-        var rem = 0
-        var light = 0
-        var awake = 0
-        val segments = mutableListOf<SleepStageSegment>()
-
-        session.stages.forEach { st ->
-            val mins = Duration.between(st.startTime, st.endTime).toMinutes().toInt().coerceAtLeast(1)
-            val mapped = when (st.stage) {
-                SleepSessionRecord.STAGE_TYPE_DEEP -> {
-                    deep += mins
-                    SleepStageType.DEEP
-                }
-                SleepSessionRecord.STAGE_TYPE_REM -> {
-                    rem += mins
-                    SleepStageType.REM
-                }
-                SleepSessionRecord.STAGE_TYPE_AWAKE,
-                SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED,
-                SleepSessionRecord.STAGE_TYPE_OUT_OF_BED -> {
-                    awake += mins
-                    SleepStageType.AWAKE
-                }
-                else -> {
-                    light += mins
-                    SleepStageType.LIGHT
-                }
-            }
-            segments.add(SleepStageSegment(mapped, mins))
-        }
-
-        val asleepMinutes = if (segments.isEmpty()) totalSpan else (deep + rem + light)
-        val efficiency = if (totalSpan > 0) {
-            ((asleepMinutes.toDouble() / totalSpan.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
-        } else {
-            0
-        }
-
-        return SleepSummary(
-            totalMinutes = asleepMinutes,
-            deepMinutes = deep,
-            remMinutes = rem,
-            lightMinutes = light,
-            awakeMinutes = awake,
-            bedtimeLabel = session.startTime.atZone(zone).format(fmt),
-            wakeLabel = session.endTime.atZone(zone).format(fmt),
-            efficiencyPercent = efficiency,
-            stages = segments
-        )
     }
 
     private fun mapExerciseType(type: Int): String = when (type) {
@@ -563,7 +781,7 @@ class AndroidHealthConnectDataSource(
                         h == 12 -> "12p"
                         else -> "${h - 12}p"
                     }
-                    Bucket(lbl, "${targetDay.format(dayFmt)} • $lbl", s, e)
+                    Bucket(lbl, "${targetDay.format(dayFmt)} • $lbl", s, e, localDate = targetDay)
                 }
                 targetDay.format(dayFmt) to list
             }
@@ -664,8 +882,9 @@ class AndroidHealthConnectDataSource(
                         buckets.last().localDate!!.plusDays(1)
                     )
                     buckets.map { b ->
-                        val v = map[b.localDate]?.toDouble() ?: 0.0
-                        HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "Health Connect" else "")
+                        val pair = map[b.localDate]
+                        val v = pair?.first?.toDouble() ?: 0.0
+                        HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", "", pair?.second)
                     }
                 }
                 HistoryRange.SIX_MONTHS, HistoryRange.YEAR -> {
@@ -675,16 +894,21 @@ class AndroidHealthConnectDataSource(
                         buckets.last().yearMonth!!.plusMonths(1)
                     )
                     buckets.map { b ->
-                        val v = map[b.yearMonth]?.toDouble() ?: 0.0
-                        HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "Health Connect" else "")
+                        val pair = map[b.yearMonth]
+                        val v = pair?.first?.toDouble() ?: 0.0
+                        HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", "", pair?.second)
                     }
                 }
                 HistoryRange.DAY -> coroutineScope {
                     buckets.map { b ->
                         async {
-                            val v = safeAggregateLong(client, StepsRecord.COUNT_TOTAL, TimeRangeFilter.between(b.start, b.end))
-                                ?.toDouble() ?: 0.0
-                            HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "Health Connect" else "")
+                            val (count, src) = safeAggregateLongWithSource(
+                                client,
+                                StepsRecord.COUNT_TOTAL,
+                                TimeRangeFilter.between(b.start, b.end)
+                            )
+                            val v = count.toDouble()
+                            HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", "", src)
                         }
                     }.awaitAll()
                 }
@@ -698,8 +922,9 @@ class AndroidHealthConnectDataSource(
                         buckets.last().localDate!!.plusDays(1)
                     )
                     buckets.map { b ->
-                        val v = map[b.localDate] ?: 0.0
-                        HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "Active energy" else "")
+                        val pair = map[b.localDate]
+                        val v = pair?.first ?: 0.0
+                        HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", "Active energy", pair?.second)
                     }
                 }
                 HistoryRange.SIX_MONTHS, HistoryRange.YEAR -> {
@@ -709,31 +934,39 @@ class AndroidHealthConnectDataSource(
                         buckets.last().yearMonth!!.plusMonths(1)
                     )
                     buckets.map { b ->
-                        val v = map[b.yearMonth] ?: 0.0
-                        HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "Active energy" else "")
+                        val pair = map[b.yearMonth]
+                        val v = pair?.first ?: 0.0
+                        HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", "Active energy", pair?.second)
                     }
                 }
                 HistoryRange.DAY -> coroutineScope {
                     buckets.map { b ->
                         async {
-                            val v = safeAggregateEnergyKcal(client, ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL, TimeRangeFilter.between(b.start, b.end))
-                                .toDouble()
-                            HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "Active energy" else "")
+                            val (kcal, src) = safeAggregateEnergyWithSource(
+                                client,
+                                ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL,
+                                TimeRangeFilter.between(b.start, b.end)
+                            )
+                            HistoryEntry(b.label, b.detail, kcal, if (kcal > 0) meta.formatValue(kcal) else "--", "Active energy", src)
                         }
                     }.awaitAll()
                 }
             }
 
             WidgetType.HEART_RATE -> {
-                val samples = safeReadRecords(client, HeartRateRecord::class.java, overallFilter)
-                    .flatMap { it.samples }
+                val records = safeReadRecords(client, HeartRateRecord::class.java, overallFilter)
+                val samplesWithSrc = records.flatMap { rec ->
+                    val src = resolveAppLabel(rec.metadata.dataOrigin.packageName)
+                    rec.samples.map { it to src }
+                }
                 buckets.map { b ->
-                    val inBucket = samples.filter { !it.time.isBefore(b.start) && it.time.isBefore(b.end) }
-                    val v = if (inBucket.isNotEmpty()) inBucket.map { it.beatsPerMinute.toDouble() }.average() else 0.0
+                    val inBucket = samplesWithSrc.filter { !it.first.time.isBefore(b.start) && it.first.time.isBefore(b.end) }
+                    val v = if (inBucket.isNotEmpty()) inBucket.map { it.first.beatsPerMinute.toDouble() }.average() else 0.0
                     val sub = if (inBucket.isNotEmpty()) {
-                        "Min ${inBucket.minOf { it.beatsPerMinute }} • Max ${inBucket.maxOf { it.beatsPerMinute }} bpm"
+                        "Min ${inBucket.minOf { it.first.beatsPerMinute }} • Max ${inBucket.maxOf { it.first.beatsPerMinute }} bpm"
                     } else ""
-                    HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", sub)
+                    val src = inBucket.mapNotNull { it.second }.distinct().take(2).joinToString(" • ").takeIf { it.isNotBlank() }
+                    HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", sub, src)
                 }
             }
 
@@ -742,7 +975,8 @@ class AndroidHealthConnectDataSource(
                 buckets.map { b ->
                     val inBucket = records.filter { !it.time.isBefore(b.start) && it.time.isBefore(b.end) }
                     val v = if (inBucket.isNotEmpty()) inBucket.map { it.heartRateVariabilityMillis }.average() else 0.0
-                    HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "${inBucket.size} readings" else "")
+                    val src = resolveOriginsLabel(inBucket.map { it.metadata.dataOrigin })
+                    HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "${inBucket.size} readings" else "", src)
                 }
             }
 
@@ -750,15 +984,81 @@ class AndroidHealthConnectDataSource(
                 val records = safeReadRecords(
                     client,
                     SleepSessionRecord::class.java,
-                    TimeRangeFilter.between(overallStart.minus(Duration.ofHours(10)), overallEnd)
+                    TimeRangeFilter.between(overallStart.minus(Duration.ofHours(16)), overallEnd)
                 )
-                buckets.map { b ->
-                    val inBucket = records.filter { !it.endTime.isBefore(b.start) && it.endTime.isBefore(b.end) }
-                    val avgHours = if (inBucket.isNotEmpty()) {
-                        inBucket.map { Duration.between(it.startTime, it.endTime).toMinutes() / 60.0 }.average()
-                    } else 0.0
-                    val sub = if (inBucket.isNotEmpty()) "${inBucket.size} session(s)" else ""
-                    HistoryEntry(b.label, b.detail, avgHours, if (avgHours > 0) meta.formatValue(avgHours) else "--", sub)
+                val parsed = records.map { parseSingleSleepSession(it, zone) }
+
+                if (range == HistoryRange.DAY) {
+                    // For a single day view, list EVERY sleep session ending on that day with its exact times & source app!
+                    val daySessions = parsed
+                        .filter { !it.record.endTime.isBefore(overallStart) && it.record.endTime.isBefore(overallEnd) }
+                        .sortedBy { it.record.startTime }
+                    if (daySessions.isEmpty()) {
+                        buckets.map { HistoryEntry(it.label, it.detail, 0.0, "--") }
+                    } else {
+                        daySessions.map { s ->
+                            val hrs = s.detail.asleepMinutes / 60.0
+                            val stageInfo = buildString {
+                                append("${s.detail.bedtimeLabel} → ${s.detail.wakeLabel}")
+                                if (s.detail.deepMinutes > 0 || s.detail.remMinutes > 0) {
+                                    append(" • Deep ${FormatUtils.formatDurationMinutes(s.detail.deepMinutes)}, REM ${FormatUtils.formatDurationMinutes(s.detail.remMinutes)}")
+                                }
+                            }
+                            HistoryEntry(
+                                label = s.detail.wakeLabel,
+                                detailLabel = "${s.detail.bedtimeLabel} → ${s.detail.wakeLabel}",
+                                value = hrs,
+                                formattedValue = FormatUtils.formatDurationMinutes(s.detail.asleepMinutes),
+                                subtitle = stageInfo,
+                                sourceApp = s.detail.sourceApp
+                            )
+                        }
+                    }
+                } else {
+                    // For W / M / 6M / Y: pick primary sleep session per wake-date so naps & duplicate apps don't distort averages!
+                    val primaryByWakeDate: Map<LocalDate, ParsedSleepSession> = parsed
+                        .groupBy { it.record.endTime.atZone(zone).toLocalDate() }
+                        .mapValues { (_, list) ->
+                            list.maxWith(
+                                compareBy<ParsedSleepSession> { it.detail.asleepMinutes }
+                                    .thenBy { if (it.hasDetailedStages) 1 else 0 }
+                                    .thenBy { it.record.endTime }
+                            )
+                        }
+
+                    buckets.map { b ->
+                        val matching = primaryByWakeDate.entries.filter { (d, _) ->
+                            val wakeInstant = d.atStartOfDay(zone).plusHours(12).toInstant()
+                            !wakeInstant.isBefore(b.start) && wakeInstant.isBefore(b.end)
+                        }.map { it.value }
+
+                        if (matching.isEmpty()) {
+                            HistoryEntry(b.label, b.detail, 0.0, "--")
+                        } else if (matching.size == 1) {
+                            val s = matching.first()
+                            val hrs = s.detail.asleepMinutes / 60.0
+                            val sub = "${s.detail.bedtimeLabel} → ${s.detail.wakeLabel} • Eff. ${s.detail.efficiencyPercent}%"
+                            HistoryEntry(
+                                label = b.label,
+                                detailLabel = b.detail,
+                                value = hrs,
+                                formattedValue = FormatUtils.formatDurationMinutes(s.detail.asleepMinutes),
+                                subtitle = sub,
+                                sourceApp = s.detail.sourceApp
+                            )
+                        } else {
+                            val avgMin = matching.map { it.detail.asleepMinutes }.average().roundToInt()
+                            val src = matching.mapNotNull { it.detail.sourceApp }.distinct().take(2).joinToString(" • ").takeIf { it.isNotBlank() }
+                            HistoryEntry(
+                                label = b.label,
+                                detailLabel = b.detail,
+                                value = avgMin / 60.0,
+                                formattedValue = FormatUtils.formatDurationMinutes(avgMin),
+                                subtitle = "${matching.size} nights",
+                                sourceApp = src
+                            )
+                        }
+                    }
                 }
             }
 
@@ -767,7 +1067,8 @@ class AndroidHealthConnectDataSource(
                 buckets.map { b ->
                     val inBucket = records.filter { !it.time.isBefore(b.start) && it.time.isBefore(b.end) }
                     val v = if (inBucket.isNotEmpty()) inBucket.map { it.percentage.value }.average() else 0.0
-                    HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "Blood oxygen" else "")
+                    val src = resolveOriginsLabel(inBucket.map { it.metadata.dataOrigin })
+                    HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "Blood oxygen" else "", src)
                 }
             }
 
@@ -776,7 +1077,8 @@ class AndroidHealthConnectDataSource(
                 buckets.map { b ->
                     val inBucket = records.filter { !it.time.isBefore(b.start) && it.time.isBefore(b.end) }
                     val v = inBucket.lastOrNull()?.weight?.inKilograms ?: 0.0
-                    HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "Body weight" else "")
+                    val src = resolveOriginsLabel(inBucket.map { it.metadata.dataOrigin })
+                    HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "Body weight" else "", src)
                 }
             }
 
@@ -784,11 +1086,12 @@ class AndroidHealthConnectDataSource(
                 val records = safeReadRecords(client, ExerciseSessionRecord::class.java, overallFilter)
                 buckets.map { b ->
                     val inBucket = records.filter { !it.startTime.isBefore(b.start) && it.startTime.isBefore(b.end) }
-                    val mins = inBucket.sumOf { Duration.between(it.startTime, it.endTime).toMinutes().toInt() }.toDouble()
+                    val mins = inBucket.sumOf { (Duration.between(it.startTime, it.endTime).seconds / 60.0).roundToInt() }.toDouble()
                     val sub = if (inBucket.isNotEmpty()) {
                         inBucket.joinToString(", ") { it.title?.takeIf(String::isNotBlank) ?: mapExerciseType(it.exerciseType) }
                     } else ""
-                    HistoryEntry(b.label, b.detail, mins, if (mins > 0) meta.formatValue(mins) else "--", sub)
+                    val src = resolveOriginsLabel(inBucket.map { it.metadata.dataOrigin })
+                    HistoryEntry(b.label, b.detail, mins, if (mins > 0) meta.formatValue(mins) else "--", sub, src)
                 }
             }
 
@@ -810,16 +1113,18 @@ class AndroidHealthConnectDataSource(
 
                 buckets.map { b ->
                     val inBucket = workouts.filter { !it.startTime.isBefore(b.start) && it.startTime.isBefore(b.end) }
-                    val workoutMins = inBucket.sumOf { Duration.between(it.startTime, it.endTime).toMinutes().toInt() }
-                    val steps = when {
-                        b.localDate != null -> dailySteps[b.localDate] ?: 0L
-                        b.yearMonth != null -> monthlySteps[b.yearMonth] ?: 0L
-                        else -> 0L
+                    val workoutMins = inBucket.sumOf { (Duration.between(it.startTime, it.endTime).seconds / 60.0).roundToInt() }
+                    val stepPair = when {
+                        b.localDate != null -> dailySteps[b.localDate]
+                        b.yearMonth != null -> monthlySteps[b.yearMonth]
+                        else -> null
                     }
+                    val steps = stepPair?.first ?: 0L
+                    val src = resolveOriginsLabel(inBucket.map { it.metadata.dataOrigin }) ?: stepPair?.second
                     val load = if (workoutMins > 0 || steps > 0) {
                         (workoutMins * 1.4 + steps / 180.0).coerceIn(5.0, 260.0)
                     } else 0.0
-                    HistoryEntry(b.label, b.detail, load, if (load > 0) meta.formatValue(load) else "--", if (load > 0) "Cardio load" else "")
+                    HistoryEntry(b.label, b.detail, load, if (load > 0) meta.formatValue(load) else "--", if (load > 0) "Cardio load" else "", src)
                 }
             }
 
@@ -829,27 +1134,28 @@ class AndroidHealthConnectDataSource(
                     safeReadRecords(
                         client,
                         SleepSessionRecord::class.java,
-                        TimeRangeFilter.between(overallStart.minus(Duration.ofHours(10)), overallEnd)
+                        TimeRangeFilter.between(overallStart.minus(Duration.ofHours(16)), overallEnd)
                     )
                 }
                 val hrvRecords = hrvDef.await()
-                val sleepRecords = sleepDef.await()
+                val parsedSleep = sleepDef.await().map { parseSingleSleepSession(it, zone) }
 
                 buckets.map { b ->
                     val hrvList = hrvRecords.filter { !it.time.isBefore(b.start) && it.time.isBefore(b.end) }
-                    val sleepList = sleepRecords.filter { !it.endTime.isBefore(b.start) && it.endTime.isBefore(b.end) }
+                    val sleepList = parsedSleep.filter { !it.record.endTime.isBefore(b.start) && it.record.endTime.isBefore(b.end) }
                     val v = if (hrvList.isNotEmpty() || sleepList.isNotEmpty()) {
                         val avgHrv = if (hrvList.isNotEmpty()) hrvList.map { it.heartRateVariabilityMillis }.average() else 55.0
-                        val avgSleepH = if (sleepList.isNotEmpty()) {
-                            sleepList.map { Duration.between(it.startTime, it.endTime).toMinutes() / 60.0 }.average()
-                        } else 7.0
+                        val primarySleep = sleepList.maxByOrNull { it.detail.asleepMinutes }
+                        val avgSleepH = primarySleep?.detail?.asleepMinutes?.div(60.0) ?: 7.0
                         when (metric) {
                             WidgetType.STRESS_LEVEL -> (65.0 - avgHrv * 0.45).coerceIn(12.0, 88.0)
                             WidgetType.BODY_BATTERY -> (35.0 + avgSleepH * 6.5 + avgHrv * 0.15).coerceIn(15.0, 100.0)
                             else -> (30.0 + avgSleepH * 5.2 + avgHrv * 0.35).coerceIn(20.0, 100.0)
                         }
                     } else 0.0
-                    HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", if (v > 0) "Derived from Health Connect" else "")
+                    val src = resolveOriginsLabel(hrvList.map { it.metadata.dataOrigin })
+                        ?: sleepList.firstOrNull()?.detail?.sourceApp
+                    HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", "", src)
                 }
             }
         }

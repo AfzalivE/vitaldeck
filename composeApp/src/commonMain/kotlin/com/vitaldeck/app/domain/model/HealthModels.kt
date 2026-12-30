@@ -39,6 +39,20 @@ data class SleepStageSegment(
 )
 
 @Serializable
+data class SleepSessionDetail(
+    val id: String,
+    val bedtimeLabel: String,
+    val wakeLabel: String,
+    val asleepMinutes: Int,
+    val awakeMinutes: Int,
+    val deepMinutes: Int,
+    val remMinutes: Int,
+    val lightMinutes: Int,
+    val efficiencyPercent: Int,
+    val sourceApp: String? = null
+)
+
+@Serializable
 data class SleepSummary(
     val totalMinutes: Int,
     val deepMinutes: Int,
@@ -48,7 +62,9 @@ data class SleepSummary(
     val bedtimeLabel: String,
     val wakeLabel: String,
     val efficiencyPercent: Int,
-    val stages: List<SleepStageSegment>
+    val stages: List<SleepStageSegment>,
+    val sourceApp: String? = null,
+    val recentSessions: List<SleepSessionDetail> = emptyList()
 )
 
 @Serializable
@@ -61,7 +77,8 @@ data class WorkoutSession(
     val caloriesKcal: Int,
     val distanceKm: Double?,
     val avgHeartRateBpm: Int?,
-    val trainingLoad: Int
+    val trainingLoad: Int,
+    val sourceApp: String? = null
 )
 
 @Serializable
@@ -98,7 +115,8 @@ data class DailyHealthSnapshot(
     val hydrationGoalLiters: Double = 2.5,
     val recentWorkouts: List<WorkoutSession>,
     val weeklySteps: List<TrendPoint>,
-    val weeklyCardioLoad: List<TrendPoint>
+    val weeklyCardioLoad: List<TrendPoint>,
+    val metricSources: Map<WidgetType, String> = emptyMap()
 )
 
 @Serializable
@@ -134,7 +152,8 @@ data class HistoryEntry(
     val detailLabel: String,
     val value: Double,
     val formattedValue: String,
-    val subtitle: String = ""
+    val subtitle: String = "",
+    val sourceApp: String? = null
 )
 
 @Serializable
@@ -152,7 +171,8 @@ data class MetricHistoryData(
     val isCumulative: Boolean,
     val hasData: Boolean,
     val points: List<TrendPoint>,
-    val entries: List<HistoryEntry>
+    val entries: List<HistoryEntry>,
+    val sourceApps: List<String> = emptyList()
 )
 
 fun emptyHealthSnapshot(
