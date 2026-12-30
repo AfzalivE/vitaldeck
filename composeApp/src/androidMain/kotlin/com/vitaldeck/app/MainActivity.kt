@@ -39,4 +39,9 @@ class MainActivity : ComponentActivity() {
             VitalDeckApp()
         }
     }
+
+    override fun onResume() {
+        super.onResume()
+        AppForegroundNotifier.notifyResumed()
+    }
 }

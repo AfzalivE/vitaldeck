@@ -24,3 +24,8 @@
 
 # Keep Health Connect client & records
 -keep class androidx.health.connect.client.** { *; }
+
+# Keep ML Kit GenAI Prompt API & AICore IPC bindings
+-keep class com.google.mlkit.genai.** { *; }
+-dontwarn com.google.mlkit.genai.**
+

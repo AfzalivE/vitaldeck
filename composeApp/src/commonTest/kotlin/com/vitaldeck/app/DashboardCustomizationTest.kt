@@ -1,8 +1,12 @@
 package com.vitaldeck.app
 
 import com.vitaldeck.app.data.DashboardConfigStore
+import com.vitaldeck.app.data.FallbackAiCoachEngine
 import com.vitaldeck.app.data.GadgetbridgeController
 import com.vitaldeck.app.data.HealthDataSource
+import com.vitaldeck.app.domain.model.AiCoachBrief
+import com.vitaldeck.app.domain.model.AiCoachMemory
+import com.vitaldeck.app.domain.model.CoachingTone
 import com.vitaldeck.app.domain.model.DailyHealthSnapshot
 import com.vitaldeck.app.domain.model.DashboardConfig
 import com.vitaldeck.app.domain.model.GadgetbridgeDataType
@@ -11,6 +15,7 @@ import com.vitaldeck.app.domain.model.GadgetbridgeFlavor
 import com.vitaldeck.app.domain.model.GadgetbridgeStatus
 import com.vitaldeck.app.domain.model.HealthPermissionState
 import com.vitaldeck.app.domain.model.HealthPlatform
+import com.vitaldeck.app.domain.model.HistoryRange
 import com.vitaldeck.app.domain.model.TabIcon
 import com.vitaldeck.app.domain.model.VisualPreset
 import com.vitaldeck.app.domain.model.WidgetSize
@@ -29,9 +34,15 @@ class DashboardCustomizationTest {
 
     private class InMemoryConfigStore : DashboardConfigStore {
         var stored: DashboardConfig? = null
+        var memory: AiCoachMemory = AiCoachMemory()
+        var brief: AiCoachBrief? = null
         override fun loadConfig(): DashboardConfig? = stored
         override fun saveConfig(config: DashboardConfig) { stored = config }
-        override fun clearConfig() { stored = null }
+        override fun clearConfig() { stored = null; memory = AiCoachMemory(); brief = null }
+        override fun loadAiMemory(): AiCoachMemory = memory
+        override fun saveAiMemory(memory: AiCoachMemory) { this.memory = memory }
+        override fun loadCachedAiBrief(): AiCoachBrief? = brief
+        override fun saveCachedAiBrief(brief: AiCoachBrief) { this.brief = brief }
     }
 
     private class FakeHealthDataSource : HealthDataSource {
@@ -41,7 +52,7 @@ class DashboardCustomizationTest {
         override suspend fun readTodaySnapshot(): DailyHealthSnapshot? = null
         override suspend fun readMetricHistory(
             metric: WidgetType,
-            range: com.vitaldeck.app.domain.model.HistoryRange,
+            range: HistoryRange,
             periodOffset: Int
         ): com.vitaldeck.app.domain.model.MetricHistoryData? = null
         override fun openPlatformHealthSettings() = Unit
@@ -66,15 +77,20 @@ class DashboardCustomizationTest {
         override fun setOnSyncCompletedCallback(callback: () -> Unit) = Unit
     }
 
+    private fun createHolder(
+        store: InMemoryConfigStore = InMemoryConfigStore(),
+        scope: TestScope = TestScope()
+    ) = VitalDeckStateHolder(
+        healthDataSource = FakeHealthDataSource(),
+        gadgetbridgeController = FakeGadgetbridgeController(),
+        aiCoachEngine = FallbackAiCoachEngine(),
+        configStore = store,
+        scope = scope
+    )
+
     @Test
     fun freshInstallShowsOnboardingAndNoDemoDataByDefault() {
-        val store = InMemoryConfigStore()
-        val holder = VitalDeckStateHolder(
-            healthDataSource = FakeHealthDataSource(),
-            gadgetbridgeController = FakeGadgetbridgeController(),
-            configStore = store,
-            scope = TestScope()
-        )
+        val holder = createHolder()
 
         assertTrue(holder.uiState.value.shouldShowOnboarding)
         assertEquals(false, holder.uiState.value.config.demoModeEnabled)
@@ -88,13 +104,7 @@ class DashboardCustomizationTest {
 
     @Test
     fun tabBackStackPopsVisitedTabsInOrderAndReopenedOnboardingDismissesCleanly() {
-        val store = InMemoryConfigStore()
-        val holder = VitalDeckStateHolder(
-            healthDataSource = FakeHealthDataSource(),
-            gadgetbridgeController = FakeGadgetbridgeController(),
-            configStore = store,
-            scope = TestScope()
-        )
+        val holder = createHolder()
 
         val tabs = holder.uiState.value.config.tabs
         assertTrue(tabs.size >= 3)
@@ -121,22 +131,16 @@ class DashboardCustomizationTest {
     }
 
     @Test
-    fun metricDetailSwitchesRangesAndStepsThroughPastPeriods() {
-        val scope = TestScope()
-        val holder = VitalDeckStateHolder(
-            healthDataSource = FakeHealthDataSource(),
-            gadgetbridgeController = FakeGadgetbridgeController(),
-            configStore = InMemoryConfigStore(),
-            scope = scope
-        )
+    fun metricDetailOpensToDayByDefaultAndStepsThroughPastPeriods() {
+        val holder = createHolder()
 
         holder.startDemoModeFromOnboarding()
         holder.openMetricDetail(WidgetType.STEPS_CARD)
         assertEquals(WidgetType.STEPS_CARD, holder.uiState.value.selectedMetric)
-        assertEquals(com.vitaldeck.app.domain.model.HistoryRange.WEEK, holder.uiState.value.historyRange)
+        assertEquals(HistoryRange.DAY, holder.uiState.value.historyRange)
 
-        holder.selectHistoryRange(com.vitaldeck.app.domain.model.HistoryRange.YEAR)
-        assertEquals(com.vitaldeck.app.domain.model.HistoryRange.YEAR, holder.uiState.value.historyRange)
+        holder.selectHistoryRange(HistoryRange.YEAR)
+        assertEquals(HistoryRange.YEAR, holder.uiState.value.historyRange)
 
         holder.stepHistoryPeriod(-1)
         assertEquals(-1, holder.uiState.value.historyOffset)
@@ -151,12 +155,7 @@ class DashboardCustomizationTest {
     @Test
     fun canCreateRenameReorderDuplicateAndDeleteCustomTabs() {
         val store = InMemoryConfigStore()
-        val holder = VitalDeckStateHolder(
-            healthDataSource = FakeHealthDataSource(),
-            gadgetbridgeController = FakeGadgetbridgeController(),
-            configStore = store,
-            scope = TestScope()
-        )
+        val holder = createHolder(store)
 
         val initialCount = holder.uiState.value.config.tabs.size
         val createdId = holder.createTab("Marathon Prep", TabIcon.FITNESS)
@@ -183,13 +182,7 @@ class DashboardCustomizationTest {
 
     @Test
     fun canAddResizeReorderAndRemoveWidgetsInActiveTab() {
-        val store = InMemoryConfigStore()
-        val holder = VitalDeckStateHolder(
-            healthDataSource = FakeHealthDataSource(),
-            gadgetbridgeController = FakeGadgetbridgeController(),
-            configStore = store,
-            scope = TestScope()
-        )
+        val holder = createHolder()
 
         val tabId = holder.uiState.value.activeTab.id
         val initialSize = holder.uiState.value.activeTab.widgets.size
@@ -212,13 +205,7 @@ class DashboardCustomizationTest {
 
     @Test
     fun presetSwitchCanPreserveOrReplaceTabsAndExportsValidJson() {
-        val store = InMemoryConfigStore()
-        val holder = VitalDeckStateHolder(
-            healthDataSource = FakeHealthDataSource(),
-            gadgetbridgeController = FakeGadgetbridgeController(),
-            configStore = store,
-            scope = TestScope()
-        )
+        val holder = createHolder()
 
         val customTabId = holder.createTab("Custom Lab", TabIcon.STAR)
         holder.applyVisualPreset(VisualPreset.APPLE_HEALTH_CLEAN, replaceTabs = false)
@@ -231,5 +218,29 @@ class DashboardCustomizationTest {
 
         val exported = holder.exportConfigJson()
         assertTrue(exported.contains("GOOGLE_HEALTH_FOCUS"))
+    }
+
+    @Test
+    fun aiCoachPersistsPreferencesToneAndCapturesChatFeedback() {
+        val store = InMemoryConfigStore()
+        val holder = createHolder(store)
+
+        holder.openAiCoach()
+        assertTrue(holder.uiState.value.isAiCoachOpen)
+
+        holder.setCoachingTone(CoachingTone.PERFORMANCE)
+        assertEquals(CoachingTone.PERFORMANCE, store.memory.coachingTone)
+
+        holder.addAiPreference("Training for half marathon in October")
+        assertTrue(store.memory.preferences.contains("Training for half marathon in October"))
+
+        holder.applyQuickAdjustment("Legs feel sore today")
+        assertTrue(store.memory.todayFeedback.contains("Legs feel sore today"))
+
+        holder.removeTodayFeedback("Legs feel sore today")
+        assertEquals(false, store.memory.todayFeedback.contains("Legs feel sore today"))
+
+        holder.closeAiCoach()
+        assertEquals(false, holder.uiState.value.isAiCoachOpen)
     }
 }

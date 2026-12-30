@@ -121,14 +121,25 @@ class AndroidHealthConnectDataSource(
             "com.samsung.android.wear.shealth" to "Samsung Health",
             "com.google.android.wearable.healthservices" to "Wear OS Health"
         )
+
+        private val GENERIC_PACKAGE_SEGMENTS = setOf(
+            "com", "org", "net", "io", "app", "android", "mobile", "client", "service",
+            "apps", "health", "data", "wear", "release", "debug", "nightly", "free", "pro"
+        )
     }
 
     private fun resolveAppLabel(packageName: String?): String? {
         if (packageName.isNullOrBlank()) return null
-        return appLabelCache.getOrPut(packageName) {
-            KNOWN_APP_LABELS[packageName]?.let { return@getOrPut it }
+        val cached = appLabelCache[packageName]
+        if (cached != null) return cached.takeIf { it.isNotEmpty() }
+
+        val resolved: String? = run {
+            KNOWN_APP_LABELS[packageName]?.let { return@run it }
             if (packageName.contains("gadgetbridge", ignoreCase = true)) {
-                return@getOrPut "Gadgetbridge"
+                return@run "Gadgetbridge"
+            }
+            if (packageName == "android") {
+                return@run "Phone Sensors"
             }
             val pm = context.packageManager
             val fromPm = runCatching {
@@ -138,15 +149,51 @@ class AndroidHealthConnectDataSource(
                     @Suppress("DEPRECATION")
                     pm.getApplicationInfo(packageName, 0)
                 }
-                pm.getApplicationLabel(appInfo)?.toString()?.takeIf { it.isNotBlank() }
+                pm.getApplicationLabel(appInfo)?.toString()?.trim()?.takeIf {
+                    it.isNotBlank() && !looksLikeOpaqueTechnicalId(it)
+                }
             }.getOrNull()
 
-            fromPm ?: packageName
-                .substringAfterLast('.')
+            if (fromPm != null) return@run fromPm
+
+            // Fallback to a human-readable package segment ONLY if it doesn't look like a hex hash / random ID
+            val segments = packageName.split('.').filter { it.isNotBlank() }
+            val candidate = segments.lastOrNull { seg ->
+                val lower = seg.lowercase(Locale.US)
+                lower !in GENERIC_PACKAGE_SEGMENTS && !looksLikeOpaqueTechnicalId(seg)
+            } ?: return@run null
+
+            candidate
                 .replace('_', ' ')
                 .replace('-', ' ')
                 .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
         }
+
+        // Cache empty string sentinel for filtered technical IDs so we never re-query PackageManager
+        appLabelCache[packageName] = resolved.orEmpty()
+        return resolved
+    }
+
+    private fun looksLikeOpaqueTechnicalId(raw: String): Boolean {
+        val value = raw.trim()
+        if (value.isEmpty()) return true
+        // Reject raw dotted package names returned as label
+        if (value.contains('.') && !value.contains(' ')) return true
+        // Reject hex hashes, UUIDs, and obfuscated alphanumeric IDs (e.g. J244a426dda073a19be24f940858cb3f4)
+        val noDashes = value.replace("-", "")
+        if (noDashes.length >= 16 && noDashes.all { it.isLetterOrDigit() } && !value.contains(' ')) {
+            val digitCount = noDashes.count { it.isDigit() }
+            if (digitCount >= 4) return true
+        }
+        val hexCount = noDashes.count { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+        if (noDashes.length >= 12 && hexCount == noDashes.length && noDashes.any { it.isDigit() }) {
+            return true
+        }
+        // Reject long single-token strings with heavy digit density
+        if (!value.contains(' ') && value.length >= 10 && value.count { it.isDigit() } >= 5) {
+            return true
+        }
+        return false
     }
 
     private fun resolveOriginsLabel(origins: Collection<DataOrigin>): String? {
@@ -222,16 +269,18 @@ class AndroidHealthConnectDataSource(
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
         val startOfDay = today.atStartOfDay(zone).toInstant()
+        val endOfDay = today.plusDays(1).atStartOfDay(zone).toInstant()
         val now = Instant.now()
         // Query a 36h window for sleep so late-evening starts or early-morning wakes are captured accurately.
         val sleepWindowStart = startOfDay.minus(Duration.ofHours(16))
         val sevenDaysAgo = today.minusDays(6).atStartOfDay(zone).toInstant()
         val thirtyDaysAgo = now.minus(Duration.ofDays(30))
 
-        val todayRange = TimeRangeFilter.between(startOfDay, now)
-        val weekRange = TimeRangeFilter.between(sevenDaysAgo, now)
-        val sleepRange = TimeRangeFilter.between(sleepWindowStart, now)
-        val monthRange = TimeRangeFilter.between(thirtyDaysAgo, now)
+        // Use the exact same [startOfDay, endOfDay) calendar window as Day history so totals always match 1:1.
+        val todayRange = TimeRangeFilter.between(startOfDay, endOfDay)
+        val weekRange = TimeRangeFilter.between(sevenDaysAgo, endOfDay)
+        val sleepRange = TimeRangeFilter.between(sleepWindowStart, endOfDay)
+        val monthRange = TimeRangeFilter.between(thirtyDaysAgo, endOfDay)
 
         coroutineScope {
             val todayAggDef = async {
@@ -872,6 +921,8 @@ class AndroidHealthConnectDataSource(
         val overallStart = buckets.first().start
         val overallEnd = buckets.last().end
         val overallFilter = TimeRangeFilter.between(overallStart, overallEnd)
+        var authoritativeTotal: Double? = null
+        var authoritativeSources: String? = null
 
         val entries: List<HistoryEntry> = when (metric) {
             WidgetType.STEPS_CARD -> when (range) {
@@ -900,7 +951,12 @@ class AndroidHealthConnectDataSource(
                     }
                 }
                 HistoryRange.DAY -> coroutineScope {
-                    buckets.map { b ->
+                    // Fetch the authoritative deduplicated whole-day total in parallel with 3-hour breakdown buckets
+                    // so the Day TOTAL always matches the Dashboard Steps tile 1:1.
+                    val wholeDayDef = async {
+                        safeAggregateLongWithSource(client, StepsRecord.COUNT_TOTAL, overallFilter)
+                    }
+                    val bucketEntries = buckets.map { b ->
                         async {
                             val (count, src) = safeAggregateLongWithSource(
                                 client,
@@ -911,6 +967,12 @@ class AndroidHealthConnectDataSource(
                             HistoryEntry(b.label, b.detail, v, if (v > 0) meta.formatValue(v) else "--", "", src)
                         }
                     }.awaitAll()
+                    val (dayTotal, daySrc) = wholeDayDef.await()
+                    if (dayTotal > 0L) {
+                        authoritativeTotal = dayTotal.toDouble()
+                    }
+                    authoritativeSources = daySrc
+                    bucketEntries
                 }
             }
 
@@ -940,7 +1002,14 @@ class AndroidHealthConnectDataSource(
                     }
                 }
                 HistoryRange.DAY -> coroutineScope {
-                    buckets.map { b ->
+                    val wholeDayDef = async {
+                        safeAggregateEnergyWithSource(
+                            client,
+                            ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL,
+                            overallFilter
+                        )
+                    }
+                    val bucketEntries = buckets.map { b ->
                         async {
                             val (kcal, src) = safeAggregateEnergyWithSource(
                                 client,
@@ -950,6 +1019,12 @@ class AndroidHealthConnectDataSource(
                             HistoryEntry(b.label, b.detail, kcal, if (kcal > 0) meta.formatValue(kcal) else "--", "Active energy", src)
                         }
                     }.awaitAll()
+                    val (dayKcal, daySrc) = wholeDayDef.await()
+                    if (dayKcal > 0.0) {
+                        authoritativeTotal = dayKcal
+                    }
+                    authoritativeSources = daySrc
+                    bucketEntries
                 }
             }
 
@@ -1165,7 +1240,9 @@ class AndroidHealthConnectDataSource(
             range = range,
             periodOffset = periodOffset,
             periodTitle = title,
-            buckets = entries
+            buckets = entries,
+            authoritativeTotal = authoritativeTotal,
+            authoritativeSources = authoritativeSources
         )
     }
 }

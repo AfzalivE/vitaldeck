@@ -11,6 +11,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,6 +24,7 @@ import com.vitaldeck.app.domain.model.WidgetType
 import com.vitaldeck.app.state.VitalDeckStateHolder
 import com.vitaldeck.app.ui.components.GadgetbridgeHubContent
 import com.vitaldeck.app.ui.navigation.PlatformBackHandler
+import com.vitaldeck.app.ui.screens.AiCoachScreen
 import com.vitaldeck.app.ui.screens.DashboardScreen
 import com.vitaldeck.app.ui.screens.MetricDetailScreen
 import com.vitaldeck.app.ui.screens.OnboardingScreen
@@ -31,6 +33,18 @@ import com.vitaldeck.app.ui.screens.TabManagerContent
 import com.vitaldeck.app.ui.screens.WidgetCatalogContent
 import com.vitaldeck.app.ui.theme.LocalVitalDeckTokens
 import com.vitaldeck.app.ui.theme.VitalDeckTheme
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+object AppForegroundNotifier {
+    private val _resumeCounter = MutableStateFlow(0L)
+    val resumeCounter: StateFlow<Long> = _resumeCounter.asStateFlow()
+
+    fun notifyResumed() {
+        _resumeCounter.value = _resumeCounter.value + 1L
+    }
+}
 
 private enum class ActiveSheet {
     GADGETBRIDGE,
@@ -48,6 +62,7 @@ fun VitalDeckApp() {
         VitalDeckStateHolder(
             healthDataSource = services.healthDataSource,
             gadgetbridgeController = services.gadgetbridgeController,
+            aiCoachEngine = services.aiCoachEngine,
             configStore = services.configStore,
             scope = scope
         )
@@ -55,6 +70,15 @@ fun VitalDeckApp() {
 
     val uiState by stateHolder.uiState.collectAsState()
     val gadgetbridgeStatus by stateHolder.gadgetbridgeStatus.collectAsState()
+    val aiEngineStatus by stateHolder.aiEngineStatus.collectAsState()
+    val resumeTick by AppForegroundNotifier.resumeCounter.collectAsState()
+
+    // Silently refresh live telemetry whenever returning to foreground so tiles & Day view stay up-to-date.
+    LaunchedEffect(resumeTick) {
+        if (resumeTick > 1L && !uiState.config.demoModeEnabled && !uiState.shouldShowOnboarding) {
+            stateHolder.refreshHealthData(showStatusBanner = false)
+        }
+    }
 
     // Proper LIFO sheet stack so nested sheets (e.g. Settings -> Gadgetbridge Hub) pop back cleanly.
     var sheetStack by remember { mutableStateOf<List<ActiveSheet>>(emptyList()) }
@@ -77,16 +101,18 @@ fun VitalDeckApp() {
 
     val hasInternalBackDestination =
         sheetStack.isNotEmpty() ||
+            uiState.isAiCoachOpen ||
             uiState.selectedMetric != null ||
             uiState.onboardingOpenedFromSettings ||
             uiState.isEditMode ||
             uiState.tabBackStack.isNotEmpty()
 
     // Single authoritative BackHandler with strict layered priority:
-    // 1. Sheet stack -> 2. Metric Detail -> 3. Reopened Onboarding -> 4. Edit Mode -> 5. Tab history
+    // 1. Sheet stack -> 2. AI Coach -> 3. Metric Detail -> 4. Reopened Onboarding -> 5. Edit Mode -> 6. Tab history
     PlatformBackHandler(enabled = hasInternalBackDestination) {
         when {
             sheetStack.isNotEmpty() -> popSheet()
+            uiState.isAiCoachOpen -> stateHolder.closeAiCoach()
             uiState.selectedMetric != null -> stateHolder.closeMetricDetail()
             uiState.onboardingOpenedFromSettings -> stateHolder.dismissReopenedOnboarding()
             uiState.isEditMode -> stateHolder.toggleEditMode(false)
@@ -117,18 +143,20 @@ fun VitalDeckApp() {
                     onSkipToEmptyDashboard = stateHolder::skipOnboardingToEmptyDashboard
                 )
             } else {
-                // Keep DashboardScreen mounted beneath MetricDetailScreen so scroll state never resets!
+                // Keep DashboardScreen mounted beneath overlays so scroll state never resets!
                 DashboardScreen(
                     uiState = uiState,
                     gadgetbridgeStatus = gadgetbridgeStatus,
+                    aiEngineStatus = aiEngineStatus,
                     onSelectTab = stateHolder::selectTab,
                     onToggleEditMode = { stateHolder.toggleEditMode() },
                     onRefreshHealth = { stateHolder.refreshHealthData(showStatusBanner = true) },
+                    onOpenAiCoach = stateHolder::openAiCoach,
                     onWidgetClick = { widgetType ->
-                        if (widgetType == WidgetType.GADGETBRIDGE_SYNC) {
-                            pushSheet(ActiveSheet.GADGETBRIDGE)
-                        } else {
-                            stateHolder.openMetricDetail(widgetType)
+                        when (widgetType) {
+                            WidgetType.GADGETBRIDGE_SYNC -> pushSheet(ActiveSheet.GADGETBRIDGE)
+                            WidgetType.AI_COACH_BRIEF -> stateHolder.openAiCoach()
+                            else -> stateHolder.openMetricDetail(widgetType)
                         }
                     },
                     onQuickSyncGadgetbridge = { stateHolder.triggerGadgetbridgeSync(null) },
@@ -167,6 +195,32 @@ fun VitalDeckApp() {
                             onJumpToCurrent = stateHolder::jumpToCurrentHistoryPeriod
                         )
                     }
+                }
+
+                AnimatedVisibility(
+                    visible = uiState.isAiCoachOpen,
+                    enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+                    exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
+                ) {
+                    AiCoachScreen(
+                        patternReport = uiState.patternReport,
+                        brief = uiState.aiBrief,
+                        engineStatus = aiEngineStatus,
+                        memory = uiState.aiMemory,
+                        chatMessages = uiState.aiChatMessages,
+                        isChatStreaming = uiState.isAiChatStreaming,
+                        onBack = stateHolder::closeAiCoach,
+                        onRefreshBrief = { stateHolder.refreshAiBrief(forceRegenerate = true) },
+                        onDownloadModel = stateHolder::downloadAiModel,
+                        onRecheckModel = stateHolder::recheckAiModelAvailability,
+                        onSelectTone = stateHolder::setCoachingTone,
+                        onApplyQuickAdjustment = stateHolder::applyQuickAdjustment,
+                        onRemoveTodayFeedback = stateHolder::removeTodayFeedback,
+                        onAddPreference = stateHolder::addAiPreference,
+                        onRemovePreference = stateHolder::removeAiPreference,
+                        onSendMessage = stateHolder::sendAiChatMessage,
+                        onClearChat = stateHolder::clearAiChat
+                    )
                 }
             }
         }

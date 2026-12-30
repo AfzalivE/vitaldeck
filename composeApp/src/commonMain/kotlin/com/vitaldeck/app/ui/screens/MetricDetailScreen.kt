@@ -547,5 +547,6 @@ private fun accentColorForMetric(metric: WidgetType): Color {
         WidgetType.RECENT_WORKOUTS -> tokens.exerciseRingColor
         WidgetType.BODY_COMPOSITION -> tokens.accentSecondary
         WidgetType.GADGETBRIDGE_SYNC -> tokens.accentPrimary
+        WidgetType.AI_COACH_BRIEF -> tokens.accentPrimary
     }
 }

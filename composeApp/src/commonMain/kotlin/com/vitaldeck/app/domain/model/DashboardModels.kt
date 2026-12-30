@@ -126,8 +126,14 @@ enum class WidgetType(
     ),
     GADGETBRIDGE_SYNC(
         displayName = "Gadgetbridge Sync",
-        description = "Trigger wearable syncs, BT connect, and DB exports via Intent API",
+        description = "Trigger wearable syncs, BT connect, and scheduled sync via Gadgetbridge",
         category = WidgetCategory.DEVICES,
+        defaultSize = WidgetSize.WIDE
+    ),
+    AI_COACH_BRIEF(
+        displayName = "AI Coach Brief",
+        description = "Deep cross-metric sleep, recovery & workout patterns powered by Gemini Nano 4 Fast",
+        category = WidgetCategory.OVERVIEW,
         defaultSize = WidgetSize.WIDE
     )
 }
@@ -141,7 +147,8 @@ enum class TabIcon(val label: String) {
     WATCH("Watch"),
     TRENDS("Trends"),
     STAR("Favorites"),
-    BOLT("Energy")
+    BOLT("Energy"),
+    AI_COACH("AI Coach")
 }
 
 @Serializable

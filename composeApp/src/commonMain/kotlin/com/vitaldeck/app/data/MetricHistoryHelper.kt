@@ -34,6 +34,7 @@ object MetricHistoryHelper {
         WidgetType.RECENT_WORKOUTS -> MetricMeta("min", true) { "${it.roundToInt()} min" }
         WidgetType.BODY_COMPOSITION -> MetricMeta("kg", false) { "${FormatUtils.formatOneDecimal(it)} kg" }
         WidgetType.GADGETBRIDGE_SYNC -> MetricMeta("syncs", true) { "${it.roundToInt()}" }
+        WidgetType.AI_COACH_BRIEF -> MetricMeta("pts", false) { "${it.roundToInt()} / 100" }
     }
 
     fun build(
@@ -41,11 +42,14 @@ object MetricHistoryHelper {
         range: HistoryRange,
         periodOffset: Int,
         periodTitle: String,
-        buckets: List<HistoryEntry>
+        buckets: List<HistoryEntry>,
+        authoritativeTotal: Double? = null,
+        authoritativeSources: String? = null
     ): MetricHistoryData {
         val meta = metaFor(metric)
         val nonZero = buckets.filter { it.value > 0.0 }
-        val hasData = nonZero.isNotEmpty()
+        val hasAuthoritative = authoritativeTotal != null && authoritativeTotal > 0.0
+        val hasData = nonZero.isNotEmpty() || hasAuthoritative
         val points = buckets.map { TrendPoint(it.label, it.value) }
 
         if (!hasData) {
@@ -64,19 +68,25 @@ object MetricHistoryHelper {
                 hasData = false,
                 points = points,
                 entries = emptyList(),
-                sourceApps = emptyList()
+                sourceApps = emptyList(),
+                primaryNumericValue = null
             )
         }
 
-        val total = nonZero.sumOf { it.value }
-        val avg = total / nonZero.size
-        val min = nonZero.minOf { it.value }
-        val max = nonZero.maxOf { it.value }
+        val bucketSum = nonZero.sumOf { it.value }
+        val total = if (meta.isCumulative && hasAuthoritative) authoritativeTotal!! else bucketSum
+        val avg = if (nonZero.isNotEmpty()) bucketSum / nonZero.size else total
+        val min = if (nonZero.isNotEmpty()) nonZero.minOf { it.value } else total
+        val max = if (nonZero.isNotEmpty()) nonZero.maxOf { it.value } else total
 
+        val primaryNumeric = if (meta.isCumulative) total else avg
         val primaryLabel = if (meta.isCumulative) "Total" else "Average"
-        val primaryVal = if (meta.isCumulative) meta.formatValue(total) else meta.formatValue(avg)
-        val distinctSources = nonZero
-            .mapNotNull { it.sourceApp?.takeIf(String::isNotBlank) }
+        val primaryVal = meta.formatValue(primaryNumeric)
+        val rawSources = buildList {
+            authoritativeSources?.takeIf(String::isNotBlank)?.let { add(it) }
+            nonZero.mapNotNull { it.sourceApp?.takeIf(String::isNotBlank) }.forEach { add(it) }
+        }
+        val distinctSources = rawSources
             .flatMap { it.split("•").map(String::trim) }
             .filter(String::isNotBlank)
             .distinct()
@@ -96,7 +106,8 @@ object MetricHistoryHelper {
             hasData = true,
             points = points,
             entries = nonZero.reversed(),
-            sourceApps = distinctSources
+            sourceApps = distinctSources,
+            primaryNumericValue = primaryNumeric
         )
     }
 }

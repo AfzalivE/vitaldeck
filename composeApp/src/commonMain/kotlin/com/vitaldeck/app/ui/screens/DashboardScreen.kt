@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.Refresh
@@ -50,6 +51,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.vitaldeck.app.domain.model.AiEngineStatus
 import com.vitaldeck.app.domain.model.DashboardTab
 import com.vitaldeck.app.domain.model.DashboardWidget
 import com.vitaldeck.app.domain.model.GadgetbridgeStatus
@@ -96,9 +98,11 @@ private fun packWidgetsIntoRows(widgets: List<DashboardWidget>): List<DashboardR
 fun DashboardScreen(
     uiState: VitalDeckUiState,
     gadgetbridgeStatus: GadgetbridgeStatus,
+    aiEngineStatus: AiEngineStatus = AiEngineStatus(),
     onSelectTab: (String) -> Unit,
     onToggleEditMode: () -> Unit,
     onRefreshHealth: () -> Unit,
+    onOpenAiCoach: () -> Unit = {},
     onWidgetClick: (WidgetType) -> Unit,
     onQuickSyncGadgetbridge: () -> Unit,
     onTriggerGadgetbridgeExport: () -> Unit,
@@ -169,32 +173,44 @@ fun DashboardScreen(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onOpenGadgetbridgeHub, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onOpenAiCoach, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = "AI Coach",
+                        tint = tokens.accentPrimary,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+                IconButton(onClick = onOpenGadgetbridgeHub, modifier = Modifier.size(34.dp)) {
                     Icon(
                         imageVector = if (gadgetbridgeStatus.isSyncing) Icons.Rounded.Sync else Icons.Rounded.Watch,
                         contentDescription = "Gadgetbridge Sync",
-                        tint = tokens.accentPrimary
+                        tint = tokens.textSecondary,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
-                IconButton(onClick = onRefreshHealth, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onRefreshHealth, modifier = Modifier.size(34.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
                         contentDescription = "Refresh telemetry",
-                        tint = tokens.textSecondary
+                        tint = tokens.textSecondary,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
-                IconButton(onClick = onToggleEditMode, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onToggleEditMode, modifier = Modifier.size(34.dp)) {
                     Icon(
                         imageVector = if (uiState.isEditMode) Icons.Rounded.Check else Icons.Rounded.DashboardCustomize,
                         contentDescription = "Customize layout",
-                        tint = if (uiState.isEditMode) tokens.readinessColor else tokens.textSecondary
+                        tint = if (uiState.isEditMode) tokens.readinessColor else tokens.textSecondary,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
-                IconButton(onClick = onOpenSettings, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onOpenSettings, modifier = Modifier.size(34.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Tune,
                         contentDescription = "Appearance & Sources",
-                        tint = tokens.textSecondary
+                        tint = tokens.textSecondary,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
             }
@@ -402,6 +418,9 @@ fun DashboardScreen(
                                 snapshot = uiState.snapshot,
                                 insights = uiState.insights,
                                 gadgetbridgeStatus = gadgetbridgeStatus,
+                                patternReport = uiState.patternReport,
+                                aiBrief = uiState.aiBrief,
+                                aiEngineStatus = aiEngineStatus,
                                 isEditMode = uiState.isEditMode,
                                 canMoveUp = row.index > 0,
                                 canMoveDown = row.index < visibleWidgets.lastIndex,
@@ -426,6 +445,9 @@ fun DashboardScreen(
                                     snapshot = uiState.snapshot,
                                     insights = uiState.insights,
                                     gadgetbridgeStatus = gadgetbridgeStatus,
+                                    patternReport = uiState.patternReport,
+                                    aiBrief = uiState.aiBrief,
+                                    aiEngineStatus = aiEngineStatus,
                                     isEditMode = uiState.isEditMode,
                                     canMoveUp = row.leftIndex > 0,
                                     canMoveDown = row.leftIndex < visibleWidgets.lastIndex,
@@ -446,6 +468,9 @@ fun DashboardScreen(
                                         snapshot = uiState.snapshot,
                                         insights = uiState.insights,
                                         gadgetbridgeStatus = gadgetbridgeStatus,
+                                        patternReport = uiState.patternReport,
+                                        aiBrief = uiState.aiBrief,
+                                        aiEngineStatus = aiEngineStatus,
                                         isEditMode = uiState.isEditMode,
                                         canMoveUp = row.rightIndex > 0,
                                         canMoveDown = row.rightIndex < visibleWidgets.lastIndex,

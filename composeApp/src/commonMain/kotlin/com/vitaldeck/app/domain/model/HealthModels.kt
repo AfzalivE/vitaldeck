@@ -172,7 +172,8 @@ data class MetricHistoryData(
     val hasData: Boolean,
     val points: List<TrendPoint>,
     val entries: List<HistoryEntry>,
-    val sourceApps: List<String> = emptyList()
+    val sourceApps: List<String> = emptyList(),
+    val primaryNumericValue: Double? = null
 )
 
 fun emptyHealthSnapshot(

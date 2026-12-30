@@ -1,11 +1,20 @@
 package com.vitaldeck.app.state
 
+import com.vitaldeck.app.data.AiCoachEngine
 import com.vitaldeck.app.data.DashboardConfigStore
 import com.vitaldeck.app.data.GadgetbridgeController
 import com.vitaldeck.app.data.HealthDataSource
 import com.vitaldeck.app.data.PresetLayouts
 import com.vitaldeck.app.data.SampleHealthDataProvider
 import com.vitaldeck.app.domain.HealthInsightsEngine
+import com.vitaldeck.app.domain.HealthPatternAnalyzer
+import com.vitaldeck.app.domain.model.AiChatMessage
+import com.vitaldeck.app.domain.model.AiChatRole
+import com.vitaldeck.app.domain.model.AiCoachBrief
+import com.vitaldeck.app.domain.model.AiCoachMemory
+import com.vitaldeck.app.domain.model.AiEngineState
+import com.vitaldeck.app.domain.model.AiEngineStatus
+import com.vitaldeck.app.domain.model.CoachingTone
 import com.vitaldeck.app.domain.model.DailyHealthSnapshot
 import com.vitaldeck.app.domain.model.DashboardConfig
 import com.vitaldeck.app.domain.model.DashboardTab
@@ -15,6 +24,7 @@ import com.vitaldeck.app.domain.model.GadgetbridgeDataType
 import com.vitaldeck.app.domain.model.GadgetbridgeDevice
 import com.vitaldeck.app.domain.model.GadgetbridgeFlavor
 import com.vitaldeck.app.domain.model.GadgetbridgeStatus
+import com.vitaldeck.app.domain.model.HealthPatternReport
 import com.vitaldeck.app.domain.model.HealthPermissionState
 import com.vitaldeck.app.domain.model.HistoryRange
 import com.vitaldeck.app.domain.model.MetricHistoryData
@@ -24,6 +34,7 @@ import com.vitaldeck.app.domain.model.VisualPreset
 import com.vitaldeck.app.domain.model.WidgetSize
 import com.vitaldeck.app.domain.model.WidgetType
 import com.vitaldeck.app.domain.model.emptyHealthSnapshot
+import com.vitaldeck.app.domain.model.hasAnyTelemetry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +50,12 @@ data class VitalDeckUiState(
     val config: DashboardConfig,
     val snapshot: DailyHealthSnapshot,
     val insights: DerivedInsights,
+    val patternReport: HealthPatternReport,
+    val aiBrief: AiCoachBrief? = null,
+    val aiMemory: AiCoachMemory = AiCoachMemory(),
+    val aiChatMessages: List<AiChatMessage> = emptyList(),
+    val isAiCoachOpen: Boolean = false,
+    val isAiChatStreaming: Boolean = false,
     val permissionState: HealthPermissionState = HealthPermissionState.NOT_GRANTED,
     val isRefreshing: Boolean = false,
     val isEditMode: Boolean = false,
@@ -65,19 +82,24 @@ data class VitalDeckUiState(
 
 /**
  * Central multiplatform state manager for onboarding, opt-in Demo Mode, instant cached live data,
- * multi-tab backstack navigation, Health Connect / HealthKit telemetry, and Gadgetbridge sync.
+ * multi-tab backstack navigation, Health Connect / HealthKit telemetry, Gadgetbridge sync,
+ * and on-device AICore Gemini Nano 4 Fast coaching.
  */
 class VitalDeckStateHolder(
     private val healthDataSource: HealthDataSource,
     private val gadgetbridgeController: GadgetbridgeController,
+    private val aiCoachEngine: AiCoachEngine,
     private val configStore: DashboardConfigStore,
     private val scope: CoroutineScope
 ) {
     private var refreshCounter = 0
     private var historyJob: Job? = null
+    private var aiBriefJob: Job? = null
+    private var aiChatJob: Job? = null
     private val json = Json { prettyPrint = true; encodeDefaults = true }
 
     val gadgetbridgeStatus: StateFlow<GadgetbridgeStatus> = gadgetbridgeController.status
+    val aiEngineStatus: StateFlow<AiEngineStatus> = aiCoachEngine.status
 
     private val _uiState: MutableStateFlow<VitalDeckUiState>
     val uiState: StateFlow<VitalDeckUiState>
@@ -86,6 +108,8 @@ class VitalDeckStateHolder(
         val loadedConfig = configStore.loadConfig()
             ?.takeIf { it.tabs.isNotEmpty() }
             ?: PresetLayouts.defaultConfig()
+
+        val loadedAiMemory = configStore.loadAiMemory()
 
         // Hydrate immediately from cached live telemetry (if present) so cold starts render
         // real metrics in 0ms instead of waiting seconds for Health Connect IPC!
@@ -105,6 +129,25 @@ class VitalDeckStateHolder(
             )
         }
 
+        val initialInsights = HealthInsightsEngine.compute(initialSnapshot)
+        val initialPatternReport = HealthPatternAnalyzer.analyze(
+            snapshot = initialSnapshot,
+            insights = initialInsights,
+            memory = loadedAiMemory
+        )
+        val initialBrief = configStore.loadCachedAiBrief()?.takeIf { initialSnapshot.hasAnyTelemetry() }
+            ?: if (initialSnapshot.hasAnyTelemetry()) {
+                HealthPatternAnalyzer.buildFallbackBrief(
+                    snapshot = initialSnapshot,
+                    insights = initialInsights,
+                    report = initialPatternReport,
+                    memory = loadedAiMemory,
+                    engineLabel = aiCoachEngine.status.value.activeModelLabel
+                )
+            } else {
+                null
+            }
+
         val initialPermission = if (cachedLive != null) {
             HealthPermissionState.GRANTED
         } else {
@@ -115,7 +158,10 @@ class VitalDeckStateHolder(
             VitalDeckUiState(
                 config = loadedConfig,
                 snapshot = initialSnapshot,
-                insights = HealthInsightsEngine.compute(initialSnapshot),
+                insights = initialInsights,
+                patternReport = initialPatternReport,
+                aiBrief = initialBrief,
+                aiMemory = loadedAiMemory,
                 permissionState = initialPermission,
                 isRefreshing = !loadedConfig.demoModeEnabled && loadedConfig.hasCompletedOnboarding
             )
@@ -124,6 +170,17 @@ class VitalDeckStateHolder(
 
         gadgetbridgeController.setOnSyncCompletedCallback {
             refreshHealthData(showStatusBanner = false)
+        }
+
+        // Probe Android AICore for Gemini Nano 4 Fast in background
+        scope.launch {
+            aiCoachEngine.checkAvailability()
+            if (_uiState.value.snapshot.hasAnyTelemetry()) {
+                val engineState = aiCoachEngine.status.value.state
+                if (engineState == AiEngineState.READY_AICORE_FAST || engineState == AiEngineState.READY_AICORE_DEFAULT) {
+                    refreshAiBrief(forceRegenerate = false)
+                }
+            }
         }
 
         scope.launch {
@@ -248,14 +305,39 @@ class VitalDeckStateHolder(
                 null
             }
 
+            val computedInsights = HealthInsightsEngine.compute(finalSnapshot)
+            val currentMemory = _uiState.value.aiMemory
+            val computedReport = HealthPatternAnalyzer.analyze(
+                snapshot = finalSnapshot,
+                insights = computedInsights,
+                memory = currentMemory
+            )
+            val updatedBrief = if (!finalSnapshot.hasAnyTelemetry()) {
+                null
+            } else {
+                _uiState.value.aiBrief ?: HealthPatternAnalyzer.buildFallbackBrief(
+                    snapshot = finalSnapshot,
+                    insights = computedInsights,
+                    report = computedReport,
+                    memory = currentMemory,
+                    engineLabel = aiCoachEngine.status.value.activeModelLabel
+                )
+            }
+
             _uiState.update {
                 it.copy(
                     permissionState = perm,
                     snapshot = finalSnapshot,
-                    insights = HealthInsightsEngine.compute(finalSnapshot),
+                    insights = computedInsights,
+                    patternReport = computedReport,
+                    aiBrief = updatedBrief,
                     isRefreshing = false,
                     statusMessage = message
                 )
+            }
+
+            if (finalSnapshot.hasAnyTelemetry() && _uiState.value.isAiCoachOpen) {
+                refreshAiBrief(forceRegenerate = true)
             }
         }
     }
@@ -267,10 +349,7 @@ class VitalDeckStateHolder(
     // ---- Metric Detail & Multi-Period History (Day / Week / Month / 6M / Year) ----
 
     fun openMetricDetail(metric: WidgetType) {
-        val defaultRange = when (metric) {
-            WidgetType.HEART_RATE -> HistoryRange.DAY
-            else -> HistoryRange.WEEK
-        }
+        val defaultRange = HistoryRange.DAY
         _uiState.update {
             it.copy(
                 selectedMetric = metric,
@@ -317,7 +396,8 @@ class VitalDeckStateHolder(
     private fun loadMetricHistory(metric: WidgetType, range: HistoryRange, offset: Int) {
         historyJob?.cancel()
         historyJob = scope.launch {
-            val data = if (_uiState.value.config.demoModeEnabled) {
+            val isDemo = _uiState.value.config.demoModeEnabled
+            val data = if (isDemo) {
                 SampleHealthDataProvider.createDemoHistory(metric, range, offset)
             } else {
                 healthDataSource.readMetricHistory(metric, range, offset)
@@ -327,7 +407,62 @@ class VitalDeckStateHolder(
                     current.historyRange == range &&
                     current.historyOffset == offset
                 ) {
-                    current.copy(historyData = data, isHistoryLoading = false)
+                    // Keep Dashboard tile 100% synced with Today's fresh authoritative Day aggregate!
+                    val syncedSnapshot = if (!isDemo &&
+                        range == HistoryRange.DAY &&
+                        offset == 0 &&
+                        data != null &&
+                        data.hasData &&
+                        data.primaryNumericValue != null
+                    ) {
+                        val value = data.primaryNumericValue
+                        val freshSnap = when (metric) {
+                            WidgetType.STEPS_CARD -> {
+                                val freshSteps = kotlin.math.round(value).toInt()
+                                val updatedWeekly = if (current.snapshot.weeklySteps.isNotEmpty()) {
+                                    current.snapshot.weeklySteps.dropLast(1) +
+                                        current.snapshot.weeklySteps.last().copy(value = freshSteps.toDouble())
+                                } else current.snapshot.weeklySteps
+                                current.snapshot.copy(
+                                    steps = freshSteps,
+                                    weeklySteps = updatedWeekly,
+                                    lastUpdatedEpochMillis = Clock.System.now().toEpochMilliseconds()
+                                )
+                            }
+                            WidgetType.ACTIVITY_RINGS -> {
+                                current.snapshot.copy(
+                                    activeCaloriesKcal = kotlin.math.round(value).toInt(),
+                                    lastUpdatedEpochMillis = Clock.System.now().toEpochMilliseconds()
+                                )
+                            }
+                            else -> current.snapshot
+                        }
+                        if (freshSnap != current.snapshot) {
+                            configStore.saveCachedSnapshot(freshSnap)
+                        }
+                        freshSnap
+                    } else {
+                        current.snapshot
+                    }
+
+                    val updatedInsights = if (syncedSnapshot != current.snapshot) {
+                        HealthInsightsEngine.compute(syncedSnapshot)
+                    } else {
+                        current.insights
+                    }
+                    val updatedReport = if (syncedSnapshot != current.snapshot) {
+                        HealthPatternAnalyzer.analyze(syncedSnapshot, updatedInsights, current.aiMemory)
+                    } else {
+                        current.patternReport
+                    }
+
+                    current.copy(
+                        snapshot = syncedSnapshot,
+                        insights = updatedInsights,
+                        patternReport = updatedReport,
+                        historyData = data,
+                        isHistoryLoading = false
+                    )
                 } else {
                     current
                 }
@@ -554,6 +689,355 @@ class VitalDeckStateHolder(
         gadgetbridgeController.configureAutoSync(enabled, intervalMinutes, refreshHealthAfterSync)
 
     fun openGadgetbridgeApp() = gadgetbridgeController.openGadgetbridgeApp()
+
+    // ---- AI Coach (AICore Gemini Nano 4 Fast + Cross-Metric Pattern Engine) ----
+
+    fun openAiCoach() {
+        _uiState.update {
+            it.copy(
+                isAiCoachOpen = true,
+                selectedMetric = null
+            )
+        }
+        scope.launch {
+            if (aiCoachEngine.status.value.state == AiEngineState.CHECKING) {
+                aiCoachEngine.checkAvailability()
+            }
+            aiCoachEngine.warmup()
+        }
+        val state = _uiState.value
+        if (state.snapshot.hasAnyTelemetry() &&
+            (state.aiBrief == null || state.aiBrief.engineUsed.startsWith("Checking"))
+        ) {
+            refreshAiBrief(forceRegenerate = false)
+        }
+    }
+
+    fun closeAiCoach() {
+        _uiState.update { it.copy(isAiCoachOpen = false) }
+    }
+
+    fun recheckAiModelAvailability() {
+        scope.launch {
+            aiCoachEngine.checkAvailability()
+            val engineState = aiCoachEngine.status.value.state
+            if (engineState == AiEngineState.READY_AICORE_FAST || engineState == AiEngineState.READY_AICORE_DEFAULT) {
+                aiCoachEngine.warmup()
+                if (_uiState.value.snapshot.hasAnyTelemetry()) {
+                    refreshAiBrief(forceRegenerate = true)
+                }
+            }
+        }
+    }
+
+    fun downloadAiModel() {
+        scope.launch {
+            aiCoachEngine.downloadModel()
+            val engineState = aiCoachEngine.status.value.state
+            if (engineState == AiEngineState.READY_AICORE_FAST || engineState == AiEngineState.READY_AICORE_DEFAULT) {
+                aiCoachEngine.warmup()
+                if (_uiState.value.snapshot.hasAnyTelemetry()) {
+                    refreshAiBrief(forceRegenerate = true)
+                }
+            }
+        }
+    }
+
+    fun refreshAiBrief(forceRegenerate: Boolean = true) {
+        val current = _uiState.value
+        if (!current.snapshot.hasAnyTelemetry()) {
+            val emptyBrief = HealthPatternAnalyzer.buildFallbackBrief(
+                snapshot = current.snapshot,
+                insights = current.insights,
+                report = current.patternReport,
+                memory = current.aiMemory,
+                engineLabel = aiCoachEngine.status.value.activeModelLabel
+            )
+            _uiState.update { it.copy(aiBrief = emptyBrief) }
+            return
+        }
+        if (!forceRegenerate && current.aiBrief != null && !current.aiBrief.isGenerating &&
+            current.aiBrief.engineUsed == aiCoachEngine.status.value.activeModelLabel
+        ) {
+            return
+        }
+
+        aiBriefJob?.cancel()
+        val report = HealthPatternAnalyzer.analyze(
+            snapshot = current.snapshot,
+            insights = current.insights,
+            memory = current.aiMemory
+        )
+        val engineLabel = aiCoachEngine.status.value.activeModelLabel
+        val fallbackSeed = HealthPatternAnalyzer.buildFallbackBrief(
+            snapshot = current.snapshot,
+            insights = current.insights,
+            report = report,
+            memory = current.aiMemory,
+            engineLabel = engineLabel
+        )
+
+        _uiState.update {
+            it.copy(
+                patternReport = report,
+                aiBrief = (it.aiBrief ?: fallbackSeed).copy(
+                    engineUsed = engineLabel,
+                    isGenerating = true,
+                    streamingMarkdown = ""
+                )
+            )
+        }
+
+        aiBriefJob = scope.launch {
+            val rawBuffer = StringBuilder()
+            try {
+                aiCoachEngine.streamDailyBrief(
+                    report = report,
+                    memory = current.aiMemory,
+                    snapshot = current.snapshot,
+                    insights = current.insights
+                ).collect { chunk ->
+                    rawBuffer.append(chunk)
+                    val parsed = parseStructuredBrief(
+                        rawText = rawBuffer.toString(),
+                        fallback = fallbackSeed,
+                        engineLabel = aiCoachEngine.status.value.activeModelLabel,
+                        isGenerating = true
+                    )
+                    _uiState.update { it.copy(aiBrief = parsed) }
+                }
+            } finally {
+                val finalBrief = parseStructuredBrief(
+                    rawText = rawBuffer.toString(),
+                    fallback = fallbackSeed,
+                    engineLabel = aiCoachEngine.status.value.activeModelLabel,
+                    isGenerating = false
+                )
+                configStore.saveCachedAiBrief(finalBrief)
+                _uiState.update { it.copy(aiBrief = finalBrief) }
+            }
+        }
+    }
+
+    fun sendAiChatMessage(rawText: String) {
+        val text = rawText.trim()
+        if (text.isEmpty() || _uiState.value.isAiChatStreaming) return
+
+        val now = Clock.System.now().toEpochMilliseconds()
+        val userMsg = AiChatMessage(
+            id = "u_$now",
+            role = AiChatRole.USER,
+            text = text,
+            timestampMillis = now
+        )
+
+        // Automatically capture actionable coaching constraints / feedback so the AI adapts!
+        val extractedAdjustment = HealthPatternAnalyzer.extractAdjustmentNote(text)
+        val updatedMemory = if (extractedAdjustment != null &&
+            _uiState.value.aiMemory.todayFeedback.none { it.equals(extractedAdjustment, ignoreCase = true) }
+        ) {
+            val nextMemory = _uiState.value.aiMemory.copy(
+                todayFeedback = (_uiState.value.aiMemory.todayFeedback + extractedAdjustment).takeLast(5)
+            )
+            configStore.saveAiMemory(nextMemory)
+            nextMemory
+        } else {
+            _uiState.value.aiMemory
+        }
+
+        val updatedReport = HealthPatternAnalyzer.analyze(
+            snapshot = _uiState.value.snapshot,
+            insights = _uiState.value.insights,
+            memory = updatedMemory
+        )
+
+        val priorHistory = _uiState.value.aiChatMessages
+        val assistantId = "a_${now + 1}"
+        val assistantPlaceholder = AiChatMessage(
+            id = assistantId,
+            role = AiChatRole.ASSISTANT,
+            text = "",
+            timestampMillis = now + 1,
+            isStreaming = true
+        )
+
+        _uiState.update {
+            it.copy(
+                aiMemory = updatedMemory,
+                patternReport = updatedReport,
+                aiChatMessages = it.aiChatMessages + userMsg + assistantPlaceholder,
+                isAiChatStreaming = true
+            )
+        }
+
+        aiChatJob?.cancel()
+        aiChatJob = scope.launch {
+            val replyBuffer = StringBuilder()
+            try {
+                aiCoachEngine.streamChatReply(
+                    userMessage = text,
+                    history = priorHistory,
+                    report = updatedReport,
+                    memory = updatedMemory,
+                    snapshot = _uiState.value.snapshot,
+                    insights = _uiState.value.insights
+                ).collect { chunk ->
+                    replyBuffer.append(chunk)
+                    val streamed = replyBuffer.toString()
+                    _uiState.update { state ->
+                        state.copy(
+                            aiChatMessages = state.aiChatMessages.map { msg ->
+                                if (msg.id == assistantId) msg.copy(text = streamed, isStreaming = true) else msg
+                            }
+                        )
+                    }
+                }
+            } finally {
+                val finalReply = replyBuffer.toString().trim().ifEmpty {
+                    HealthPatternAnalyzer.buildFallbackChatReply(
+                        userMessage = text,
+                        snapshot = _uiState.value.snapshot,
+                        insights = _uiState.value.insights,
+                        report = updatedReport,
+                        memory = updatedMemory
+                    )
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        isAiChatStreaming = false,
+                        aiChatMessages = state.aiChatMessages.map { msg ->
+                            if (msg.id == assistantId) msg.copy(text = finalReply, isStreaming = false) else msg
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    fun applyQuickAdjustment(note: String) {
+        val clean = note.trim()
+        if (clean.isEmpty()) return
+        updateAiMemory { mem ->
+            if (mem.todayFeedback.any { it.equals(clean, ignoreCase = true) }) {
+                mem
+            } else {
+                mem.copy(todayFeedback = (mem.todayFeedback + clean).takeLast(5))
+            }
+        }
+        refreshAiBrief(forceRegenerate = true)
+    }
+
+    fun removeTodayFeedback(note: String) {
+        updateAiMemory { mem ->
+            mem.copy(todayFeedback = mem.todayFeedback.filterNot { it == note })
+        }
+        refreshAiBrief(forceRegenerate = true)
+    }
+
+    fun addAiPreference(note: String) {
+        val clean = note.trim()
+        if (clean.isEmpty()) return
+        updateAiMemory { mem ->
+            if (mem.preferences.any { it.equals(clean, ignoreCase = true) }) {
+                mem
+            } else {
+                mem.copy(preferences = (mem.preferences + clean).takeLast(6))
+            }
+        }
+        refreshAiBrief(forceRegenerate = true)
+    }
+
+    fun removeAiPreference(note: String) {
+        updateAiMemory { mem ->
+            mem.copy(preferences = mem.preferences.filterNot { it == note })
+        }
+        refreshAiBrief(forceRegenerate = true)
+    }
+
+    fun setCoachingTone(tone: CoachingTone) {
+        if (_uiState.value.aiMemory.coachingTone == tone) return
+        updateAiMemory { it.copy(coachingTone = tone) }
+        refreshAiBrief(forceRegenerate = true)
+    }
+
+    fun clearAiChat() {
+        aiChatJob?.cancel()
+        _uiState.update { it.copy(aiChatMessages = emptyList(), isAiChatStreaming = false) }
+    }
+
+    private fun updateAiMemory(transform: (AiCoachMemory) -> AiCoachMemory) {
+        val updated = transform(_uiState.value.aiMemory)
+        configStore.saveAiMemory(updated)
+        val report = HealthPatternAnalyzer.analyze(
+            snapshot = _uiState.value.snapshot,
+            insights = _uiState.value.insights,
+            memory = updated
+        )
+        _uiState.update { it.copy(aiMemory = updated, patternReport = report) }
+    }
+
+    private fun parseStructuredBrief(
+        rawText: String,
+        fallback: AiCoachBrief,
+        engineLabel: String,
+        isGenerating: Boolean
+    ): AiCoachBrief {
+        val cleaned = rawText.trim()
+        if (cleaned.isEmpty()) {
+            return fallback.copy(
+                engineUsed = engineLabel,
+                isGenerating = isGenerating,
+                streamingMarkdown = ""
+            )
+        }
+
+        val sections = mutableMapOf<String, StringBuilder>()
+        var currentKey: String? = null
+        val keys = listOf("HEADLINE", "TODAY", "SLEEP", "RECOVERY", "WORKOUT")
+
+        cleaned.lineSequence().forEach { rawLine ->
+            val stripped = rawLine.trim().trimStart('*', '-', '#').trim()
+            val matchedKey = keys.firstOrNull { key ->
+                stripped.uppercase().startsWith("$key:") || stripped.uppercase().startsWith("**$key**:")
+            }
+            if (matchedKey != null) {
+                currentKey = matchedKey
+                val afterColon = stripped.substringAfter(':', "").trim().trim('*').trim()
+                val sb = sections.getOrPut(matchedKey) { StringBuilder() }
+                if (afterColon.isNotEmpty()) {
+                    if (sb.isNotEmpty()) sb.append(' ')
+                    sb.append(afterColon)
+                }
+            } else if (currentKey != null && stripped.isNotEmpty()) {
+                val sb = sections.getOrPut(currentKey!!) { StringBuilder() }
+                if (sb.isNotEmpty()) sb.append(' ')
+                sb.append(stripped)
+            }
+        }
+
+        val headline = sections["HEADLINE"]?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fallback.headline
+        val today = sections["TODAY"]?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            ?: if (sections.isEmpty() && !isGenerating) cleaned else fallback.todayStrategy
+        val sleep = sections["SLEEP"]?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fallback.sleepInsight
+        val recovery = sections["RECOVERY"]?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fallback.recoveryInsight
+        val workout = sections["WORKOUT"]?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fallback.workoutInsight
+
+        return AiCoachBrief(
+            headline = headline,
+            todayStrategy = today,
+            sleepInsight = sleep,
+            recoveryInsight = recovery,
+            workoutInsight = workout,
+            streamingMarkdown = cleaned,
+            engineUsed = engineLabel,
+            generatedAtMillis = Clock.System.now().toEpochMilliseconds(),
+            isGenerating = isGenerating
+        )
+    }
 
     private fun updateTabWidgets(
         tabId: String,

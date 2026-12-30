@@ -15,7 +15,14 @@ import androidx.compose.ui.unit.dp
 import com.vitaldeck.app.data.PresetLayouts
 import com.vitaldeck.app.data.SampleHealthDataProvider
 import com.vitaldeck.app.domain.HealthInsightsEngine
+import com.vitaldeck.app.domain.HealthPatternAnalyzer
+import com.vitaldeck.app.domain.model.AiChatMessage
+import com.vitaldeck.app.domain.model.AiChatRole
+import com.vitaldeck.app.domain.model.AiCoachMemory
+import com.vitaldeck.app.domain.model.AiEngineState
+import com.vitaldeck.app.domain.model.AiEngineStatus
 import com.vitaldeck.app.domain.model.AutoSyncConfig
+import com.vitaldeck.app.domain.model.CoachingTone
 import com.vitaldeck.app.domain.model.GadgetbridgeDataType
 import com.vitaldeck.app.domain.model.GadgetbridgeDevice
 import com.vitaldeck.app.domain.model.GadgetbridgeFlavor
@@ -29,6 +36,8 @@ import com.vitaldeck.app.domain.model.VisualPreset
 import com.vitaldeck.app.domain.model.WidgetType
 import com.vitaldeck.app.state.VitalDeckUiState
 import com.vitaldeck.app.ui.components.GadgetbridgeHubContent
+import com.vitaldeck.app.ui.screens.AiCoachScreen
+import com.vitaldeck.app.ui.screens.AiCoachTab
 import com.vitaldeck.app.ui.screens.DashboardScreen
 import com.vitaldeck.app.ui.screens.MetricDetailScreen
 import com.vitaldeck.app.ui.screens.OnboardingScreen
@@ -76,6 +85,24 @@ class ScreenshotGeneratorTest {
         val liveSnapshot = SampleHealthDataProvider.createDemoSnapshot(HealthPlatform.ANDROID_HEALTH_CONNECT)
             .copy(isDemoData = false, dateLabel = "Wed, Dec 30")
         val insights = HealthInsightsEngine.compute(liveSnapshot)
+        val demoMemory = AiCoachMemory(
+            preferences = listOf("10K race prep", "Morning workouts"),
+            todayFeedback = listOf("Legs slightly tight from yesterday"),
+            coachingTone = CoachingTone.PERFORMANCE
+        )
+        val patternReport = HealthPatternAnalyzer.analyze(liveSnapshot, insights, demoMemory)
+        val aiEngineStatus = AiEngineStatus(
+            state = AiEngineState.READY_AICORE_FAST,
+            activeModelLabel = "Gemini Nano 4 Fast",
+            statusDetail = "On-device AICore ready (Gemma 4 E2B)"
+        )
+        val aiBrief = HealthPatternAnalyzer.buildFallbackBrief(
+            snapshot = liveSnapshot,
+            insights = insights,
+            report = patternReport,
+            memory = demoMemory,
+            engineLabel = "Gemini Nano 4 Fast"
+        )
 
         val gbStatus = GadgetbridgeStatus(
             isSupportedPlatform = true,
@@ -106,7 +133,7 @@ class ScreenshotGeneratorTest {
             autoSync = AutoSyncConfig(enabled = true, intervalMinutes = 60, refreshHealthAfterSync = true),
             logs = listOf(
                 SyncLogEntry(now - 180_000L, "Sync Complete", "Updated metrics from your wearable", true),
-                SyncLogEntry(now - 195_000L, "Wearable Sync", "Requested 6 metrics from Garmin Forerunner 265", true),
+                SyncLogEntry(now - 195_000L, "Wearable Sync", "Requested sync for Garmin Forerunner 265", true),
                 SyncLogEntry(now - 3_600_000L, "Wearable Connected", "Garmin Forerunner 265", true)
             )
         )
@@ -121,11 +148,15 @@ class ScreenshotGeneratorTest {
                         config = garminCfg,
                         snapshot = liveSnapshot,
                         insights = insights,
+                        patternReport = patternReport,
+                        aiBrief = aiBrief,
+                        aiMemory = demoMemory,
                         permissionState = HealthPermissionState.GRANTED
                     ),
                     gadgetbridgeStatus = gbStatus,
-                    onSelectTab = {}, onToggleEditMode = {}, onRefreshHealth = {}, onWidgetClick = {},
-                    onQuickSyncGadgetbridge = {}, onTriggerGadgetbridgeExport = {},
+                    aiEngineStatus = aiEngineStatus,
+                    onSelectTab = {}, onToggleEditMode = {}, onRefreshHealth = {}, onOpenAiCoach = {},
+                    onWidgetClick = {}, onQuickSyncGadgetbridge = {}, onTriggerGadgetbridgeExport = {},
                     onOpenGadgetbridgeHub = {}, onOpenTabManager = {}, onOpenWidgetCatalog = {},
                     onOpenSettings = {}, onQuickSwitchPreset = {}, onMoveWidget = { _, _, _ -> },
                     onCycleWidgetSize = { _, _ -> }, onRemoveWidget = { _, _ -> },
@@ -144,11 +175,15 @@ class ScreenshotGeneratorTest {
                         config = appleCfg,
                         snapshot = liveSnapshot.copy(sourcePlatform = HealthPlatform.IOS_HEALTHKIT),
                         insights = insights,
+                        patternReport = patternReport,
+                        aiBrief = aiBrief,
+                        aiMemory = demoMemory,
                         permissionState = HealthPermissionState.GRANTED
                     ),
                     gadgetbridgeStatus = gbStatus,
-                    onSelectTab = {}, onToggleEditMode = {}, onRefreshHealth = {}, onWidgetClick = {},
-                    onQuickSyncGadgetbridge = {}, onTriggerGadgetbridgeExport = {},
+                    aiEngineStatus = aiEngineStatus,
+                    onSelectTab = {}, onToggleEditMode = {}, onRefreshHealth = {}, onOpenAiCoach = {},
+                    onWidgetClick = {}, onQuickSyncGadgetbridge = {}, onTriggerGadgetbridgeExport = {},
                     onOpenGadgetbridgeHub = {}, onOpenTabManager = {}, onOpenWidgetCatalog = {},
                     onOpenSettings = {}, onQuickSwitchPreset = {}, onMoveWidget = { _, _, _ -> },
                     onCycleWidgetSize = { _, _ -> }, onRemoveWidget = { _, _ -> },
@@ -167,11 +202,15 @@ class ScreenshotGeneratorTest {
                         config = googleCfg,
                         snapshot = liveSnapshot,
                         insights = insights,
+                        patternReport = patternReport,
+                        aiBrief = aiBrief,
+                        aiMemory = demoMemory,
                         permissionState = HealthPermissionState.GRANTED
                     ),
                     gadgetbridgeStatus = gbStatus,
-                    onSelectTab = {}, onToggleEditMode = {}, onRefreshHealth = {}, onWidgetClick = {},
-                    onQuickSyncGadgetbridge = {}, onTriggerGadgetbridgeExport = {},
+                    aiEngineStatus = aiEngineStatus,
+                    onSelectTab = {}, onToggleEditMode = {}, onRefreshHealth = {}, onOpenAiCoach = {},
+                    onWidgetClick = {}, onQuickSyncGadgetbridge = {}, onTriggerGadgetbridgeExport = {},
                     onOpenGadgetbridgeHub = {}, onOpenTabManager = {}, onOpenWidgetCatalog = {},
                     onOpenSettings = {}, onQuickSwitchPreset = {}, onMoveWidget = { _, _, _ -> },
                     onCycleWidgetSize = { _, _ -> }, onRemoveWidget = { _, _ -> },
@@ -188,12 +227,16 @@ class ScreenshotGeneratorTest {
                         config = garminCfg,
                         snapshot = liveSnapshot,
                         insights = insights,
+                        patternReport = patternReport,
+                        aiBrief = aiBrief,
+                        aiMemory = demoMemory,
                         permissionState = HealthPermissionState.GRANTED,
                         isEditMode = true
                     ),
                     gadgetbridgeStatus = gbStatus,
-                    onSelectTab = {}, onToggleEditMode = {}, onRefreshHealth = {}, onWidgetClick = {},
-                    onQuickSyncGadgetbridge = {}, onTriggerGadgetbridgeExport = {},
+                    aiEngineStatus = aiEngineStatus,
+                    onSelectTab = {}, onToggleEditMode = {}, onRefreshHealth = {}, onOpenAiCoach = {},
+                    onWidgetClick = {}, onQuickSyncGadgetbridge = {}, onTriggerGadgetbridgeExport = {},
                     onOpenGadgetbridgeHub = {}, onOpenTabManager = {}, onOpenWidgetCatalog = {},
                     onOpenSettings = {}, onQuickSwitchPreset = {}, onMoveWidget = { _, _, _ -> },
                     onCycleWidgetSize = { _, _ -> }, onRemoveWidget = { _, _ -> },
@@ -249,10 +292,10 @@ class ScreenshotGeneratorTest {
             }
         }
 
-        // 7. Metric Detail & Multi-Period History (Steps - Year / Month / Week view)
+        // 7. Metric Detail & Multi-Period History (Steps - Day view default)
         val stepsHistory = SampleHealthDataProvider.createDemoHistory(
             metric = WidgetType.STEPS_CARD,
-            range = HistoryRange.YEAR,
+            range = HistoryRange.DAY,
             periodOffset = 0
         )
         renderPng(File(outDir, "07_metric_detail_history.png")) {
@@ -261,7 +304,7 @@ class ScreenshotGeneratorTest {
                     metric = WidgetType.STEPS_CARD,
                     sourceLabel = "Health Connect",
                     isDemoMode = false,
-                    range = HistoryRange.YEAR,
+                    range = HistoryRange.DAY,
                     periodOffset = 0,
                     historyData = stepsHistory,
                     isLoading = false,
@@ -269,6 +312,58 @@ class ScreenshotGeneratorTest {
                     onSelectRange = {},
                     onStepPeriod = {},
                     onJumpToCurrent = {}
+                )
+            }
+        }
+
+        // 8. AI Coach Brief & Cross-Metric Patterns (Gemini Nano 4 Fast)
+        renderPng(File(outDir, "08_ai_coach_brief.png")) {
+            VitalDeckTheme(garminCfg.visualPreset, garminCfg.themeMode, garminCfg.compactSpacing) {
+                AiCoachScreen(
+                    patternReport = patternReport,
+                    brief = aiBrief,
+                    engineStatus = aiEngineStatus,
+                    memory = demoMemory,
+                    chatMessages = emptyList(),
+                    isChatStreaming = false,
+                    initialTab = AiCoachTab.BRIEF,
+                    onBack = {}, onRefreshBrief = {}, onDownloadModel = {}, onRecheckModel = {},
+                    onSelectTone = {}, onApplyQuickAdjustment = {}, onRemoveTodayFeedback = {},
+                    onAddPreference = {}, onRemovePreference = {}, onSendMessage = {}, onClearChat = {}
+                )
+            }
+        }
+
+        // 9. AI Coach Interactive Chat & Feedback Adaptation
+        val demoChat = listOf(
+            AiChatMessage(
+                id = "m1",
+                role = AiChatRole.USER,
+                text = "My legs feel slightly tight from yesterday's run and I only have 35 minutes before work. How should I adjust today?",
+                timestampMillis = now - 60_000L
+            ),
+            AiChatMessage(
+                id = "m2",
+                role = AiChatRole.ASSISTANT,
+                text = "Your parasympathetic readiness (${insights.readinessScore}/100, HRV +${com.vitaldeck.app.ui.components.FormatUtils.formatOneDecimal(patternReport.hrvDeltaPercent)}%) is strong, so systemic fatigue isn't the limiter — local lower-body tissue soreness is.\n\nAdjusted 35-min protocol:\n• 8m hip/calf mobility + dynamic warmup\n• 22m Zone 2 cadence spin or brisk incline walk (cap HR <138 bpm to flush legs without eccentric pounding)\n• 5m nasal breathing cooldown\n\nI've saved your tightness note to today's context — tap Update Brief to refresh your daily card.",
+                timestampMillis = now - 55_000L
+            )
+        )
+        renderPng(File(outDir, "09_ai_coach_chat.png")) {
+            VitalDeckTheme(garminCfg.visualPreset, garminCfg.themeMode, garminCfg.compactSpacing) {
+                AiCoachScreen(
+                    patternReport = patternReport,
+                    brief = aiBrief,
+                    engineStatus = aiEngineStatus,
+                    memory = demoMemory.copy(
+                        todayFeedback = listOf("Legs slightly tight from yesterday", "Only 35 minutes before work")
+                    ),
+                    chatMessages = demoChat,
+                    isChatStreaming = false,
+                    initialTab = AiCoachTab.CHAT,
+                    onBack = {}, onRefreshBrief = {}, onDownloadModel = {}, onRecheckModel = {},
+                    onSelectTone = {}, onApplyQuickAdjustment = {}, onRemoveTodayFeedback = {},
+                    onAddPreference = {}, onRemovePreference = {}, onSendMessage = {}, onClearChat = {}
                 )
             }
         }

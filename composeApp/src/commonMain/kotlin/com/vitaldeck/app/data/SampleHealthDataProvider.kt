@@ -224,6 +224,7 @@ object SampleHealthDataProvider {
                 com.vitaldeck.app.domain.model.WidgetType.RECENT_WORKOUTS -> (42.0 * factor).coerceAtLeast(15.0)
                 com.vitaldeck.app.domain.model.WidgetType.BODY_COMPOSITION -> (74.2 + wave * 1.2).coerceIn(70.0, 78.0)
                 com.vitaldeck.app.domain.model.WidgetType.GADGETBRIDGE_SYNC -> (4.0 + (seed % 4)).toDouble()
+                com.vitaldeck.app.domain.model.WidgetType.AI_COACH_BRIEF -> (82.0 + wave * 12.0).coerceIn(45.0, 97.0)
             }
         }
 

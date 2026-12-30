@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -51,10 +52,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.vitaldeck.app.domain.model.AiCoachBrief
+import com.vitaldeck.app.domain.model.AiEngineStatus
 import com.vitaldeck.app.domain.model.DailyHealthSnapshot
 import com.vitaldeck.app.domain.model.DashboardWidget
 import com.vitaldeck.app.domain.model.DerivedInsights
 import com.vitaldeck.app.domain.model.GadgetbridgeStatus
+import com.vitaldeck.app.domain.model.HealthPatternReport
+import com.vitaldeck.app.domain.model.SignalSeverity
 import com.vitaldeck.app.domain.model.WidgetSize
 import com.vitaldeck.app.domain.model.WidgetType
 import com.vitaldeck.app.ui.theme.LocalVitalDeckTokens
@@ -66,6 +71,9 @@ fun HealthWidgetCard(
     snapshot: DailyHealthSnapshot,
     insights: DerivedInsights,
     gadgetbridgeStatus: GadgetbridgeStatus,
+    patternReport: HealthPatternReport? = null,
+    aiBrief: AiCoachBrief? = null,
+    aiEngineStatus: AiEngineStatus = AiEngineStatus(),
     isEditMode: Boolean,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
@@ -80,7 +88,11 @@ fun HealthWidgetCard(
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalVitalDeckTokens.current
-    val borderColor = if (isEditMode) tokens.accentPrimary.copy(alpha = 0.75f) else tokens.cardBorder
+    val borderColor = when {
+        isEditMode -> tokens.accentPrimary.copy(alpha = 0.75f)
+        widget.type == WidgetType.AI_COACH_BRIEF -> tokens.accentPrimary.copy(alpha = 0.42f)
+        else -> tokens.cardBorder
+    }
     val borderWidth = if (isEditMode) 1.5.dp else tokens.cardBorderWidth
 
     Surface(
@@ -131,10 +143,20 @@ fun HealthWidgetCard(
                     onExportDb = onTriggerGadgetbridgeExport,
                     onOpenManager = onOpenGadgetbridgeSheet
                 )
+                WidgetType.AI_COACH_BRIEF -> AiCoachBriefWidgetContent(
+                    size = widget.size,
+                    patternReport = patternReport,
+                    aiBrief = aiBrief,
+                    aiEngineStatus = aiEngineStatus
+                )
             }
 
             val sourceApp = snapshot.metricSources[widget.type]
-            if (sourceApp != null && widget.type != WidgetType.GADGETBRIDGE_SYNC && widget.size != WidgetSize.COMPACT) {
+            if (sourceApp != null &&
+                widget.type != WidgetType.GADGETBRIDGE_SYNC &&
+                widget.type != WidgetType.AI_COACH_BRIEF &&
+                widget.size != WidgetSize.COMPACT
+            ) {
                 Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -995,6 +1017,121 @@ private fun GadgetbridgeWidgetContent(
                 border = BorderStroke(1.dp, tokens.cardBorder)
             ) {
                 Text("Devices")
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiCoachBriefWidgetContent(
+    size: WidgetSize,
+    patternReport: HealthPatternReport?,
+    aiBrief: AiCoachBrief?,
+    aiEngineStatus: AiEngineStatus
+) {
+    val tokens = LocalVitalDeckTokens.current
+    val topSignal = patternReport?.signals?.firstOrNull()
+    val headline = aiBrief?.headline ?: patternReport?.dayArchetype ?: "AI Coach Ready"
+    val strategy = aiBrief?.todayStrategy
+        ?: "Tap to synthesize non-obvious patterns across sleep, HRV recovery, and workout load."
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                tint = tokens.accentPrimary,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = "AI Coach Brief",
+                style = MaterialTheme.typography.labelLarge,
+                color = tokens.accentPrimary,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = tokens.accentPrimary.copy(alpha = 0.14f)
+        ) {
+            Text(
+                text = aiEngineStatus.state.badgeLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = tokens.accentPrimary,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+            )
+        }
+    }
+
+    Spacer(Modifier.height(8.dp))
+    Text(
+        text = headline,
+        style = MaterialTheme.typography.titleMedium,
+        color = tokens.textPrimary,
+        fontWeight = FontWeight.Bold,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis
+    )
+
+    if (size != WidgetSize.COMPACT) {
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = strategy,
+            style = MaterialTheme.typography.bodySmall,
+            color = tokens.textSecondary,
+            maxLines = if (size == WidgetSize.HERO) 4 else 3,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+
+    if (topSignal != null && size != WidgetSize.COMPACT && size != WidgetSize.HALF) {
+        Spacer(Modifier.height(8.dp))
+        val sigColor = when (topSignal.severity) {
+            SignalSeverity.POSITIVE -> tokens.readinessColor
+            SignalSeverity.NEUTRAL -> tokens.accentPrimary
+            SignalSeverity.CAUTION -> tokens.stressMedColor
+            SignalSeverity.ALERT -> tokens.heartColor
+        }
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = sigColor.copy(alpha = 0.12f),
+            border = BorderStroke(1.dp, sigColor.copy(alpha = 0.3f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Pattern: ${topSignal.title}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = sigColor,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Chat & Adjust →",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.accentPrimary,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }

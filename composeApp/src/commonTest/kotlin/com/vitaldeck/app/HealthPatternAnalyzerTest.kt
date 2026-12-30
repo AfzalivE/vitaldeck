@@ -1,0 +1,97 @@
+package com.vitaldeck.app
+
+import com.vitaldeck.app.data.MetricHistoryHelper
+import com.vitaldeck.app.data.SampleHealthDataProvider
+import com.vitaldeck.app.domain.HealthInsightsEngine
+import com.vitaldeck.app.domain.HealthPatternAnalyzer
+import com.vitaldeck.app.domain.model.AiCoachMemory
+import com.vitaldeck.app.domain.model.HealthPlatform
+import com.vitaldeck.app.domain.model.HistoryEntry
+import com.vitaldeck.app.domain.model.HistoryRange
+import com.vitaldeck.app.domain.model.TrendPoint
+import com.vitaldeck.app.domain.model.WidgetType
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class HealthPatternAnalyzerTest {
+
+    @Test
+    fun detectsHiddenAutonomicStrainDespiteAdequateSleepDuration() {
+        val base = SampleHealthDataProvider.createDemoSnapshot(HealthPlatform.ANDROID_HEALTH_CONNECT)
+        val strained = base.copy(
+            sleepSummary = base.sleepSummary.copy(totalMinutes = 460, deepMinutes = 110, remMinutes = 60),
+            hrvMs = 46.0,
+            hrvBaselineMs = 64.0
+        )
+        val insights = HealthInsightsEngine.compute(strained)
+        val report = HealthPatternAnalyzer.analyze(strained, insights, AiCoachMemory())
+
+        assertTrue(report.signals.any { it.id == "sig_autonomic_decoupling" })
+        assertTrue(report.signals.any { it.id == "sig_rem_truncation" })
+        assertTrue(report.promptContextDigest.contains("Hidden Autonomic Strain"))
+    }
+
+    @Test
+    fun detectsAcuteWorkloadSurgeFromAcwrAndEveningStressSpillover() {
+        val base = SampleHealthDataProvider.createDemoSnapshot(HealthPlatform.ANDROID_HEALTH_CONNECT)
+        val overloaded = base.copy(
+            weeklyCardioLoad = listOf(
+                TrendPoint("Thu", 40.0),
+                TrendPoint("Fri", 45.0),
+                TrendPoint("Sat", 42.0),
+                TrendPoint("Sun", 50.0),
+                TrendPoint("Mon", 130.0),
+                TrendPoint("Tue", 145.0),
+                TrendPoint("Wed", 150.0)
+            ),
+            stressHourly = listOf(
+                TrendPoint("9a", 24.0),
+                TrendPoint("12p", 26.0),
+                TrendPoint("3p", 28.0),
+                TrendPoint("6p", 48.0),
+                TrendPoint("9p", 56.0)
+            )
+        )
+        val insights = HealthInsightsEngine.compute(overloaded)
+        val report = HealthPatternAnalyzer.analyze(overloaded, insights, AiCoachMemory())
+
+        assertTrue((report.acwr ?: 0.0) >= 1.3)
+        assertTrue(report.signals.any { it.id == "sig_acwr_spike" })
+        assertTrue(report.signals.any { it.id == "sig_evening_spillover" })
+    }
+
+    @Test
+    fun extractsActionableFeedbackAdjustmentsFromUserChat() {
+        val soreness = HealthPatternAnalyzer.extractAdjustmentNote("My legs feel really sore after yesterday's hills")
+        assertNotNull(soreness)
+        val timeLimit = HealthPatternAnalyzer.extractAdjustmentNote("I only have 30 minutes to train today")
+        assertNotNull(timeLimit)
+        val casualQuestion = HealthPatternAnalyzer.extractAdjustmentNote("What is HRV?")
+        assertNull(casualQuestion)
+    }
+
+    @Test
+    fun metricHistoryHelperUsesAuthoritativeDayTotalOverBucketSum() {
+        val buckets = listOf(
+            HistoryEntry("9a", "Dec 30 • 9a", 2122.0, "2,122", "", "Gadgetbridge"),
+            HistoryEntry("12p", "Dec 30 • 12p", 6617.0, "6,617", "", "Gadgetbridge"),
+            HistoryEntry("3p", "Dec 30 • 3p", 4982.0, "4,982", "", "Gadgetbridge")
+        )
+        // Suppose Health Connect's deduplicated whole-day aggregate is 13,520 (slightly different from naive bucket sum 13,721)
+        val history = MetricHistoryHelper.build(
+            metric = WidgetType.STEPS_CARD,
+            range = HistoryRange.DAY,
+            periodOffset = 0,
+            periodTitle = "Dec 30, 2026",
+            buckets = buckets,
+            authoritativeTotal = 13520.0,
+            authoritativeSources = "Gadgetbridge"
+        )
+        assertEquals("13,520", history.primarySummaryValue)
+        assertEquals(13520.0, history.primaryNumericValue)
+        assertEquals(listOf("Gadgetbridge"), history.sourceApps)
+    }
+}

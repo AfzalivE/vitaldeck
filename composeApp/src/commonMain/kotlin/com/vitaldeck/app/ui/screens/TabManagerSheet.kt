@@ -46,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,6 +65,7 @@ fun tabIconVector(icon: TabIcon): ImageVector = when (icon) {
     TabIcon.TRENDS -> Icons.AutoMirrored.Rounded.ShowChart
     TabIcon.STAR -> Icons.Rounded.Star
     TabIcon.BOLT -> Icons.Rounded.Bolt
+    TabIcon.AI_COACH -> Icons.Rounded.AutoAwesome
 }
 
 @OptIn(ExperimentalLayoutApi::class)

@@ -31,6 +31,7 @@ object PresetLayouts {
                         icon = TabIcon.DASHBOARD,
                         widgets = listOf(
                             DashboardWidget("w_readiness", WidgetType.READINESS_GAUGE, WidgetSize.HERO),
+                            DashboardWidget("w_ai_coach", WidgetType.AI_COACH_BRIEF, WidgetSize.WIDE),
                             DashboardWidget("w_body_battery", WidgetType.BODY_BATTERY, WidgetSize.HALF),
                             DashboardWidget("w_stress", WidgetType.STRESS_LEVEL, WidgetSize.HALF),
                             DashboardWidget("w_hr", WidgetType.HEART_RATE, WidgetSize.WIDE),
@@ -77,6 +78,7 @@ object PresetLayouts {
                         icon = TabIcon.HEART,
                         widgets = listOf(
                             DashboardWidget("w_rings", WidgetType.ACTIVITY_RINGS, WidgetSize.HERO),
+                            DashboardWidget("w_ai_coach", WidgetType.AI_COACH_BRIEF, WidgetSize.WIDE),
                             DashboardWidget("w_hr", WidgetType.HEART_RATE, WidgetSize.WIDE),
                             DashboardWidget("w_sleep", WidgetType.SLEEP_STAGES, WidgetSize.WIDE),
                             DashboardWidget("w_steps", WidgetType.STEPS_CARD, WidgetSize.HALF),
@@ -120,6 +122,7 @@ object PresetLayouts {
                         icon = TabIcon.BOLT,
                         widgets = listOf(
                             DashboardWidget("w_readiness", WidgetType.READINESS_GAUGE, WidgetSize.HERO),
+                            DashboardWidget("w_ai_coach", WidgetType.AI_COACH_BRIEF, WidgetSize.WIDE),
                             DashboardWidget("w_cardio", WidgetType.CARDIO_LOAD, WidgetSize.WIDE),
                             DashboardWidget("w_steps", WidgetType.STEPS_CARD, WidgetSize.HALF),
                             DashboardWidget("w_body_battery", WidgetType.BODY_BATTERY, WidgetSize.HALF),

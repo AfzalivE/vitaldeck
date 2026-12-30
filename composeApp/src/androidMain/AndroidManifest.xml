@@ -18,15 +18,24 @@
     <uses-permission android:name="android.permission.health.READ_BODY_FAT" />
     <uses-permission android:name="android.permission.health.READ_HYDRATION" />
 
-    <!-- Package visibility for Health Connect and all Gadgetbridge flavors -->
+    <!-- Package visibility for Health Connect, connected health apps, AICore, and Gadgetbridge flavors -->
     <queries>
         <package android:name="com.google.android.apps.healthdata" />
+        <package android:name="com.google.android.aicore" />
         <package android:name="nodomain.freeyourgadget.gadgetbridge" />
         <package android:name="nodomain.freeyourgadget.gadgetbridge.nightly" />
         <package android:name="com.espruino.gadgetbridge.banglejs" />
         <package android:name="com.espruino.gadgetbridge.banglejs.nightly" />
         <package android:name="nodomain.freeyourgadget.gadgetbridge.nightly_nopebble" />
         <package android:name="nodomain.freeyourgadget.gadgetbridge.debug" />
+        <!-- Allow PackageManager to resolve human-readable labels for any installed Health Connect app -->
+        <intent>
+            <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW_PERMISSION_USAGE" />
+            <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
+        </intent>
     </queries>
 
     <application

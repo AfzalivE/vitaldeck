@@ -62,6 +62,7 @@ private class DesktopInMemoryConfigStore : DashboardConfigStore {
 actual fun createPlatformServices(): PlatformServices = PlatformServices(
     healthDataSource = DesktopDemoHealthDataSource(),
     gadgetbridgeController = DesktopDemoGadgetbridgeController(),
+    aiCoachEngine = FallbackAiCoachEngine("Desktop preview mode — using local pattern analyzer."),
     configStore = DesktopInMemoryConfigStore(),
     platformName = "Desktop"
 )

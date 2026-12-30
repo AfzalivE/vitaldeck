@@ -42,6 +42,7 @@ kotlin {
             implementation(libs.androidx.core.ktx)
             implementation(libs.androidx.health.connect)
             implementation(libs.androidx.work.runtime)
+            implementation(libs.mlkit.genai.prompt)
             implementation(libs.kotlinx.coroutines.android)
         }
         desktopMain.dependencies {
@@ -74,8 +75,8 @@ android {
         applicationId = "com.vitaldeck.app"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 5
+        versionName = "1.1.0-alpha"
     }
 
     packaging {
