@@ -386,8 +386,8 @@ object HealthPatternAnalyzer {
             )
         }
 
-        val constraintNote = memory.todayFeedback.lastOrNull()?.let {
-            " Adjusted for your note (\"$it\")."
+        val constraintBullet = memory.todayFeedback.lastOrNull()?.let {
+            " | Adapted: Tailored for \"$it\""
         } ?: ""
 
         val sleepSig = report.signals.firstOrNull { it.category == PatternCategory.SLEEP }
@@ -397,41 +397,56 @@ object HealthPatternAnalyzer {
         val hrElevation = (snapshot.currentHeartRateBpm - snapshot.restingHeartRateBpm).coerceAtLeast(0)
         val daySoFarText = when (report.daySoFarStatus) {
             "High Drain • Pace Yourself" ->
-                "By ${report.currentTimeLabel}, energy drain (-${insights.bodyBatteryDrain} pts, Body Battery ${insights.bodyBatteryCurrent}/100) and daytime stress (${snapshot.stressAverage}/100) are running steeper than ideal. Insert a 10–15m parasympathetic reset (slow exhale breathing + water) before your next demand block so evening recovery isn't compromised."
+                "Pace: Drain (-${insights.bodyBatteryDrain} pts, Battery ${insights.bodyBatteryCurrent}) and stress (${snapshot.stressAverage}) are running steep by ${report.currentTimeLabel} | Next: Take a 10m slow-exhale + hydration reset before your next block"
             "Ahead of Pace • Strong Reserves" ->
-                "Strong execution so far at ${report.currentTimeLabel}: ${FormatUtils.formatIntWithCommas(snapshot.steps)} steps (${report.daySoFarStepPaceLabel}) while preserving ${insights.bodyBatteryCurrent}/100 Body Battery and calm stress (${snapshot.stressAverage}/100). Keep HR below heavy sympathetic drift this evening to bank tonight's Deep sleep."
+                "Pace: ${FormatUtils.formatIntWithCommas(snapshot.steps)} steps (${report.daySoFarStepPaceLabel}) with ${insights.bodyBatteryCurrent}/100 Battery preserved | Next: Keep evening effort calm to lock in tonight's Deep sleep"
             "Movement Window Open" ->
-                "At ${report.currentTimeLabel} (${report.dayProgressPercent}% through the day), autonomic reserves are largely unspent (Battery ${insights.bodyBatteryCurrent}/100, steps ${FormatUtils.formatIntWithCommas(snapshot.steps)} — ${report.daySoFarStepPaceLabel}). A 20–35m brisk walk or aerobic session before evening will raise sleep pressure without overloading stress."
+                "Pace: Battery is well stocked (${insights.bodyBatteryCurrent}/100) with ${FormatUtils.formatIntWithCommas(snapshot.steps)} steps at ${report.currentTimeLabel} | Next: Fit in a 25m brisk walk or Zone 2 session before dinner"
             "Load Cap Reached • Recover" ->
-                "You've already crossed your daily cardio load ceiling (${insights.cardioLoadToday} vs ${insights.cardioLoadTargetMax} target) by ${report.currentTimeLabel}. Shift the rest of the day to hydration, protein refuel, and light Zone 1 movement so HRV rebounds overnight."
+                "Status: Cardio load (${insights.cardioLoadToday}) already cleared your ${insights.cardioLoadTargetMax} daily ceiling by ${report.currentTimeLabel} | Next: Shift to hydration, protein refuel, and easy Zone 1 movement"
             "Evening Wind-Down" ->
-                "Wrapping up at ${report.currentTimeLabel} with ${FormatUtils.formatIntWithCommas(snapshot.steps)} steps, ${insights.bodyBatteryCurrent}/100 Battery remaining, and HR ${snapshot.currentHeartRateBpm} bpm (+${hrElevation} over RHR). Dim lights and finish heavy meals now to unlock early-night Slow-Wave sleep."
+                "Status: ${FormatUtils.formatIntWithCommas(snapshot.steps)} steps logged with ${insights.bodyBatteryCurrent}/100 Battery and HR ${snapshot.currentHeartRateBpm} bpm (+$hrElevation vs RHR) | Next: Dim lights and finish meals now to protect first-cycle Deep sleep"
             else ->
-                "Tracking cleanly at ${report.currentTimeLabel}: ${FormatUtils.formatIntWithCommas(snapshot.steps)} steps (${report.daySoFarStepPaceLabel}), Body Battery ${insights.bodyBatteryCurrent}/100 (-${insights.bodyBatteryDrain} drain), and stress ${snapshot.stressAverage}/100 (HR ${snapshot.currentHeartRateBpm} bpm). Stay steady and front-load any remaining intense work earlier rather than late tonight."
+                "Pace: ${FormatUtils.formatIntWithCommas(snapshot.steps)} steps (${report.daySoFarStepPaceLabel}) with ${insights.bodyBatteryCurrent}/100 Battery and calm ${snapshot.stressAverage} stress | Next: Front-load any remaining effort earlier rather than late tonight"
         }
 
         val todayPlan = when (report.dayArchetype) {
             "Prime Performance Window" ->
-                "Capitalize on parasympathetic readiness (${insights.readinessScore}) before 4 PM: schedule your hardest intervals or compound lifts mid-morning while HRV (+${FormatUtils.formatOneDecimal(report.hrvDeltaPercent)}%) supports neuromuscular recruitment, then taper stimulation 3h before bed.$constraintNote"
+                "Train: Hit intervals or heavy lifts before 4 PM while readiness (${insights.readinessScore}) and HRV (+${FormatUtils.formatOneDecimal(report.hrvDeltaPercent)}%) peak | Guardrail: Taper stimulation 3h before sleep$constraintBullet"
             "Deload & Aerobic Flush Day" ->
-                "Acute load is running hot (ACWR ${report.acwr?.let { FormatUtils.formatOneDecimal(it) } ?: "high"}). Keep heart rate strictly in Zone 1–2 (<135 bpm) for 30–40m to flush residual strain without digging a deeper 48h recovery hole.$constraintNote"
+                "Train: 30–40m easy Zone 1–2 flush (<135 bpm) to clear acute load (ACWR ${report.acwr?.let { FormatUtils.formatOneDecimal(it) } ?: "high"}) | Guardrail: Skip red-line intervals today$constraintBullet"
             "Immune & Recovery Shield Day" ->
-                "Cardio-respiratory markers suggest early physiological strain. Skip intensity today, target +500ml extra fluids, take a 20m daylight walk, and bring bedtime forward by 45 minutes.$constraintNote"
+                "Focus: Skip intensity while cardio-respiratory strain clears | Recover: Add +500ml fluids, 20m daylight walk, and sleep 45m earlier$constraintBullet"
             "Parasympathetic Rebuild Day" ->
-                "Readiness (${insights.readinessScore}) and Body Battery (${insights.bodyBatteryCurrent}) favor nervous-system restoration. Stick to mobility, nasal-breathing walks, and front-load caffeine before noon so Deep sleep rebounds tonight.$constraintNote"
+                "Focus: Nervous-system restoration (Readiness ${insights.readinessScore}, Battery ${insights.bodyBatteryCurrent}) | Action: Mobility + nasal walks, cut caffeine after noon$constraintBullet"
             else ->
-                "Steady autonomic balance (${insights.readinessScore}). Execute controlled aerobic or tempo work inside your cardio target (${insights.cardioLoadTargetMin}–${insights.cardioLoadTargetMax}), avoiding red-line efforts late in the day.$constraintNote"
+                "Train: Controlled Zone 2 or tempo inside your ${insights.cardioLoadTargetMin}–${insights.cardioLoadTargetMax} load target | Guardrail: Avoid red-line spikes late in the evening$constraintBullet"
+        }
+
+        val sleepDigest = if (sleepSig != null) {
+            "Pattern: ${sleepSig.title} (${sleepSig.metricEvidence}) | Tonight: ${sleepSig.insight}"
+        } else {
+            "Stages: ${FormatUtils.formatDurationMinutes(snapshot.sleepSummary.totalMinutes)} logged (${report.deepPercent}% Deep, ${report.remPercent}% REM, ${snapshot.sleepSummary.efficiencyPercent}% eff.) | Tonight: Keep wake time consistent to protect your final REM cycle"
+        }
+
+        val recoveryDigest = if (recSig != null) {
+            "Signal: ${recSig.title} (${recSig.metricEvidence}) | Takeaway: ${recSig.insight}"
+        } else {
+            "Autonomics: HRV ${FormatUtils.formatOneDecimal(snapshot.hrvMs)} ms (${if (report.hrvDeltaPercent >= 0) "+" else ""}${FormatUtils.formatOneDecimal(report.hrvDeltaPercent)}% vs baseline) • RHR ${snapshot.restingHeartRateBpm} bpm | Action: Keep evening stress under 30 for overnight rebound"
+        }
+
+        val workoutDigest = if (workSig != null) {
+            "Workload: ${workSig.title} (${workSig.metricEvidence}) | Prescription: ${workSig.insight}"
+        } else {
+            "Workload: Cardio load ${insights.cardioLoadToday} (${insights.cardioLoadStatus}, target ${insights.cardioLoadTargetMin}–${insights.cardioLoadTargetMax}) | Refuel: Protein + fluids within 45m post-session"
         }
 
         return AiCoachBrief(
             headline = report.dayArchetype,
             todayStrategy = todayPlan,
-            sleepInsight = sleepSig?.insight
-                ?: "You logged ${FormatUtils.formatDurationMinutes(snapshot.sleepSummary.totalMinutes)} (${report.deepPercent}% Deep, ${report.remPercent}% REM, ${snapshot.sleepSummary.efficiencyPercent}% efficiency). Protecting your final 90-minute REM window tonight will compound tomorrow's cognitive sharpness.",
-            recoveryInsight = recSig?.insight
-                ?: "HRV is ${FormatUtils.formatOneDecimal(snapshot.hrvMs)} ms (${if (report.hrvDeltaPercent >= 0) "+" else ""}${FormatUtils.formatOneDecimal(report.hrvDeltaPercent)}% vs baseline) with resting HR ${snapshot.restingHeartRateBpm} bpm and stress ${snapshot.stressAverage}/100 — indicating steady autonomic equilibrium.",
-            workoutInsight = workSig?.insight
-                ?: "Cardio load stands at ${insights.cardioLoadToday} (${insights.cardioLoadStatus}, target ${insights.cardioLoadTargetMin}–${insights.cardioLoadTargetMax}). Pair today's session with protein + hydration within 45 minutes to stabilize evening HRV.",
+            sleepInsight = sleepDigest,
+            recoveryInsight = recoveryDigest,
+            workoutInsight = workoutDigest,
             daySoFarInsight = daySoFarText,
             engineUsed = engineLabel,
             generatedAtMillis = now
@@ -454,39 +469,45 @@ object HealthPatternAnalyzer {
         val coreAdvice = when {
             lower.contains("so far") || lower.contains("going") || lower.contains("right now") || lower.contains("rest of") -> {
                 val brief = buildFallbackBrief(snapshot, insights, report, memory, "On-Device Pattern Engine")
-                "Check-in at ${report.currentTimeLabel} (${report.daySoFarStatus}): ${brief.daySoFarInsight}"
+                val bullets = brief.daySoFarInsight.split("|").map { it.trim() }.filter { it.isNotEmpty() }
+                buildString {
+                    append("Check-in at ${report.currentTimeLabel} — ${report.daySoFarStatus}:")
+                    bullets.forEach { append("\n• $it") }
+                }
             }
             lower.contains("sleep") || lower.contains("rem") || lower.contains("deep") -> {
                 val sleepSig = report.signals.firstOrNull { it.category == PatternCategory.SLEEP }
-                "Looking at your sleep architecture (${FormatUtils.formatDurationMinutes(snapshot.sleepSummary.totalMinutes)}, Deep ${report.deepPercent}%, REM ${report.remPercent}%, Efficiency ${snapshot.sleepSummary.efficiencyPercent}%): " +
-                    (sleepSig?.insight ?: "your sleep ratio is steady, and keeping evening stress below 30 after 7 PM is the highest-leverage lever to protect first-half Deep sleep.")
+                buildString {
+                    append("Sleep summary: ${FormatUtils.formatDurationMinutes(snapshot.sleepSummary.totalMinutes)} (${snapshot.sleepSummary.efficiencyPercent}% eff.).")
+                    append("\n• Stages: ${report.deepPercent}% Deep • ${report.remPercent}% REM")
+                    append("\n• Takeaway: ${sleepSig?.title ?: "Balanced stage ratio"}")
+                    append("\n• Tonight: Keep stress low after 7 PM to protect first-cycle Deep sleep")
+                }
             }
             lower.contains("workout") || lower.contains("train") || lower.contains("run") || lower.contains("lift") || lower.contains("gym") -> {
-                val acwrStr = report.acwr?.let { "ACWR ${FormatUtils.formatOneDecimal(it)}" } ?: "cardio load ${insights.cardioLoadToday}"
-                "Based on readiness ${insights.readinessScore}/100, HRV ${FormatUtils.formatOneDecimal(snapshot.hrvMs)} ms, and $acwrStr: " +
-                    when {
-                        lower.contains("sore") || lower.contains("knee") || lower.contains("back") || lower.contains("injured") ->
-                            "swap high-impact loading for 25–35 minutes of low-impact Zone 2 cycling/walking + targeted mobility so you preserve aerobic stimulus without aggravating tissue stress."
-                        lower.contains("30") || lower.contains("short") || lower.contains("quick") ->
-                            "run a high-efficiency 25–30 min session: 6m progressive warmup, 16m steady Zone 2–3 work (or 3 supersets at RPE 7.5), and 5m parasympathetic nasal-breathing cooldown."
-                        insights.readinessScore >= 80 ->
-                            "you have green-light autonomic capacity for a quality session (threshold intervals or heavy compound lifts), ideally completed at least 4 hours before bedtime."
-                        else ->
-                            "keep heart rate capped around aerobic Zone 2 today so HRV rebounds above your ${FormatUtils.formatOneDecimal(snapshot.hrvBaselineMs)} ms baseline by tomorrow morning."
-                    }
+                val acwrStr = report.acwr?.let { "ACWR ${FormatUtils.formatOneDecimal(it)}" } ?: "Load ${insights.cardioLoadToday}"
+                val prescription = when {
+                    lower.contains("sore") || lower.contains("knee") || lower.contains("back") || lower.contains("injured") ->
+                        "25–35m low-impact Zone 2 spin/walk + 8m mobility (zero eccentric pounding)"
+                    lower.contains("30") || lower.contains("short") || lower.contains("quick") ->
+                        "6m dynamic warmup → 18m steady Zone 2–3 or 3 compound supersets → 5m nasal cooldown"
+                    insights.readinessScore >= 80 ->
+                        "Green light for threshold intervals or heavy compounds (finish 4h+ before bed)"
+                    else ->
+                        "Cap HR in conversational Zone 2 (<138 bpm) so HRV rebounds overnight"
+                }
+                "Readiness is ${insights.readinessScore}/100 (HRV ${FormatUtils.formatOneDecimal(snapshot.hrvMs)} ms, $acwrStr):\n• Plan: $prescription\n• Target Load: ${insights.cardioLoadTargetMin}–${insights.cardioLoadTargetMax}"
             }
             lower.contains("recovery") || lower.contains("hrv") || lower.contains("stress") || lower.contains("tired") -> {
-                "Your HRV is ${FormatUtils.formatOneDecimal(snapshot.hrvMs)} ms (${if (report.hrvDeltaPercent >= 0) "+" else ""}${FormatUtils.formatOneDecimal(report.hrvDeltaPercent)}% vs baseline) with resting HR ${snapshot.restingHeartRateBpm} bpm and Body Battery ${insights.bodyBatteryCurrent}/100. " +
-                    "The fastest way to shift autonomic tone today is a 10–15m midday down-regulation break (slow 4s inhale / 6s exhale) plus stopping heavy calories 3h before sleep."
+                "Autonomic check: HRV ${FormatUtils.formatOneDecimal(snapshot.hrvMs)} ms (${if (report.hrvDeltaPercent >= 0) "+" else ""}${FormatUtils.formatOneDecimal(report.hrvDeltaPercent)}% vs base), Battery ${insights.bodyBatteryCurrent}/100.\n• Reset: 10m slow breathing (4s in / 6s out) midday\n• Evening: Finish heavy meals 3h before sleep"
             }
             else -> {
-                "For today (${report.dayArchetype}): readiness is ${insights.readinessScore}/100, sleep was ${FormatUtils.formatDurationMinutes(snapshot.sleepSummary.totalMinutes)} (Deep ${report.deepPercent}%, REM ${report.remPercent}%), and cardio load is ${insights.cardioLoadToday} (${insights.cardioLoadStatus}). " +
-                    (report.signals.firstOrNull()?.insight ?: "Keep effort aligned with your recovery curve and front-load demanding tasks earlier in the day.")
+                "Today is a ${report.dayArchetype} (Readiness ${insights.readinessScore}/100):\n• Sleep: ${FormatUtils.formatDurationMinutes(snapshot.sleepSummary.totalMinutes)} (${report.deepPercent}% Deep, ${report.remPercent}% REM)\n• Load: ${insights.cardioLoadToday} (${insights.cardioLoadStatus})\n• Focus: Front-load key effort and wind down early"
             }
         }
 
         val adaptFooter = if (hasFeedbackIntent) {
-            "\n\nI've factored this feedback into today's coaching context (${memory.coachingTone.displayName} mode). Tap \"Update Brief\" anytime to refresh your daily plan with this adjustment."
+            "\n\nSaved to today's context (${memory.coachingTone.displayName}) — tap Update Brief anytime."
         } else ""
 
         return coreAdvice + adaptFooter

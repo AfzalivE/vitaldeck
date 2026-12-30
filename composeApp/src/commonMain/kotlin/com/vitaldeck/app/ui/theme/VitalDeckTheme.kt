@@ -307,6 +307,8 @@ fun VitalDeckTheme(
         )
     }
 
+    PlatformSystemBarsEffect(isDark = darkTheme)
+
     CompositionLocalProvider(LocalVitalDeckTokens provides tokens) {
         MaterialTheme(
             colorScheme = colorScheme,

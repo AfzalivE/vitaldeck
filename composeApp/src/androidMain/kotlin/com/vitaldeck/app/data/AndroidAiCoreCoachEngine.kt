@@ -326,13 +326,13 @@ class AndroidAiCoreCoachEngine : AiCoachEngine {
             appendLine()
             appendLine(
                 """
-                Respond using EXACTLY these 6 labeled sections (plain text, no markdown bolding or bullets inside headers):
-                HEADLINE: <3 to 6 word sharp synthesis title for today>
-                SO_FAR: <2 concise sentences evaluating how today is going so far relative to the current time of day: energy burn rate vs reserves, movement pace, daytime stress/HR response, and one immediate course correction for the next few hours>
-                TODAY: <2-3 specific sentences telling the user how to take today: optimal time windows, intensity ceiling, cognitive/recovery levers, explicitly adapting to any user feedback/constraints>
-                SLEEP: <2 sentences of non-obvious sleep architecture analysis linking Deep/REM ratios, efficiency, timing, and tonight's highest-leverage lever>
-                RECOVERY: <2 sentences linking HRV delta vs baseline, resting HR, Body Battery, and stress timing — explain what is actually driving autonomic state>
-                WORKOUT: <2 sentences prescribing exact workout structure, HR zone or volume tweak based on ACWR, recent sessions, and readiness>
+                Respond using EXACTLY these 6 labeled sections (plain text, concise mobile-friendly takeaways separated by " | ", max 15 words per takeaway):
+                HEADLINE: <3 to 5 word sharp synthesis title for today>
+                SO_FAR: <Status: 1 short clause on energy/pace/stress right now | Next: 1 immediate action for the next few hours>
+                TODAY: <Train: exact intensity & window | Limit: heart-rate or load guardrail | Recover: highest-impact recovery or constraint tweak>
+                SLEEP: <Why: 1 short insight on Deep/REM/efficiency | Tonight: 1 concrete sleep lever>
+                RECOVERY: <State: 1 short HRV + RHR + stress synthesis | Action: 1 nervous-system regulation step>
+                WORKOUT: <Load: 1 short ACWR/cardio-load read | Session: exact workout structure or volume tweak>
                 """.trimIndent()
             )
         }
@@ -494,7 +494,7 @@ class AndroidAiCoreCoachEngine : AiCoachEngine {
         private const val CHAT_SYSTEM_PROMPT =
             "You are VitalDeck AI Coach, an expert sports physiologist and sleep/recovery advisor. " +
                 "Ground every answer in the user's actual biometric patterns, cross-metric signals, and stated constraints. " +
-                "When the user gives feedback, soreness reports, schedule limits, or asks you to change tone/intensity, acknowledge the adjustment concisely and immediately reshape your recommendation. " +
-                "Keep answers sharp, structured, non-generic, and under 180 words unless asked for deeper detail. Not medical advice."
+                "Format for fast mobile reading: start with a 1-sentence bottom-line answer, then 2-3 short bullet points starting with '• '. " +
+                "When the user gives feedback, soreness, or schedule limits, immediately reshape your plan. Keep under 110 words unless asked for more. Not medical advice."
     }
 }

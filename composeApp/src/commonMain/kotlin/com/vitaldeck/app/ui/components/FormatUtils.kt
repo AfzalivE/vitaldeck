@@ -46,4 +46,56 @@ object FormatUtils {
             else -> "${diffSeconds / 86_400}d ago"
         }
     }
+
+    data class DigestibleTakeaway(
+        val tag: String?,
+        val body: String
+    )
+
+    /**
+     * Breaks dense AI prose or pipe/bullet-delimited coaching text into 1–3 crisp,
+     * mobile-scannable takeaways with optional bold lead-in tags (e.g. "Train" -> "Controlled Zone 2...").
+     */
+    fun splitDigestibleTakeaways(raw: String, maxItems: Int = 3): List<DigestibleTakeaway> {
+        val cleaned = raw.trim()
+        if (cleaned.isEmpty()) return emptyList()
+
+        val rawSegments: List<String> = when {
+            cleaned.contains("|") -> cleaned.split("|")
+            cleaned.contains("\n") -> cleaned.lines()
+            cleaned.contains("• ") -> cleaned.split("• ")
+            else -> {
+                // Split prose on sentence boundaries (". ") without breaking decimals like "12.1"
+                cleaned.split(Regex("(?<=[^0-9])\\.\\s+"))
+            }
+        }
+
+        return rawSegments
+            .map { seg ->
+                seg.trim()
+                    .trimStart('•', '-', '*')
+                    .trim()
+                    .removeSuffix(".")
+                    .trim()
+            }
+            .filter { it.isNotEmpty() }
+            .take(maxItems)
+            .map { seg ->
+                val colonIdx = seg.indexOf(':')
+                if (colonIdx in 2..18) {
+                    val candidateTag = seg.substring(0, colonIdx).trim().trim('*')
+                    val remainder = seg.substring(colonIdx + 1).trim()
+                    val validTag = candidateTag.none { it.isDigit() } &&
+                        candidateTag.split(' ').size <= 3 &&
+                        remainder.isNotEmpty()
+                    if (validTag) {
+                        DigestibleTakeaway(tag = candidateTag, body = remainder)
+                    } else {
+                        DigestibleTakeaway(tag = null, body = seg)
+                    }
+                } else {
+                    DigestibleTakeaway(tag = null, body = seg)
+                }
+            }
+    }
 }

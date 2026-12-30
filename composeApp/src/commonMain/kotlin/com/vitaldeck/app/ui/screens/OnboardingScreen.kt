@@ -112,11 +112,17 @@ fun OnboardingScreen(
             }
         }
 
+        val cardBorder = if (tokens.cardBorderWidth > 0.dp) {
+            BorderStroke(tokens.cardBorderWidth, tokens.cardBorder)
+        } else {
+            null
+        }
+
         // Feature Highlights
         Surface(
             shape = RoundedCornerShape(tokens.cardCornerRadius),
             color = tokens.cardBackground,
-            border = BorderStroke(tokens.cardBorderWidth, tokens.cardBorder),
+            border = cardBorder,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -132,8 +138,8 @@ fun OnboardingScreen(
                 OnboardingFeatureRow(
                     icon = Icons.Rounded.DashboardCustomize,
                     tint = tokens.accentPrimary,
-                    title = "Customizable Layouts & Tabs",
-                    body = "Switch between Garmin, Apple Health, and Google Health styles, create custom tabs, and tap any metric for Day to Year history."
+                    title = "3 Distinct Layouts & Custom Tabs",
+                    body = "Switch between Garmin athletic grids, Apple Health summary stacks, and Google Material 3 tonal feeds."
                 )
                 if (isGadgetbridgeSupported) {
                     OnboardingFeatureRow(
@@ -146,16 +152,16 @@ fun OnboardingScreen(
                 OnboardingFeatureRow(
                     icon = Icons.Rounded.Lock,
                     tint = tokens.sleepColor,
-                    title = "100% On-Device & Private",
-                    body = "All readiness, Body Battery, Cardio Load, and AI Coach insights run locally. Nothing is uploaded to third-party servers."
+                    title = "On-Device AI Coach & Private",
+                    body = "Gemini Nano 4 Fast & VitalDeck Pattern Engine synthesize sleep, HRV, and load locally on your phone."
                 )
             }
         }
 
-        // Quick Style Preset Selector
+        // Quick Style & Layout Preset Selector with Visual Wireframe Previews
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                text = "Choose Your Starting Style",
+                text = "Choose Your Starting Layout",
                 style = MaterialTheme.typography.titleSmall,
                 color = tokens.textSecondary
             )
@@ -165,31 +171,45 @@ fun OnboardingScreen(
             ) {
                 VisualPreset.entries.forEach { preset ->
                     val active = preset == selectedPreset
-                    val label = when (preset) {
-                        VisualPreset.GARMIN_PERFORMANCE -> "Garmin"
-                        VisualPreset.APPLE_HEALTH_CLEAN -> "Apple"
-                        VisualPreset.GOOGLE_HEALTH_FOCUS -> "Google"
+                    val (label, layoutTag) = when (preset) {
+                        VisualPreset.GARMIN_PERFORMANCE -> "Garmin" to "2-Col Grid"
+                        VisualPreset.APPLE_HEALTH_CLEAN -> "Apple" to "Summary"
+                        VisualPreset.GOOGLE_HEALTH_FOCUS -> "Google" to "M3 Focus"
                     }
                     Surface(
                         onClick = { onSelectPreset(preset) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (active) tokens.accentPrimary.copy(alpha = 0.2f) else tokens.cardBackground,
-                        border = BorderStroke(
-                            width = if (active) 1.5.dp else 1.dp,
-                            color = if (active) tokens.accentPrimary else tokens.cardBorder
-                        ),
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (active) tokens.accentPrimary.copy(alpha = 0.16f) else tokens.cardBackground,
+                        border = if (active) {
+                            BorderStroke(1.5.dp, tokens.accentPrimary)
+                        } else {
+                            cardBorder
+                        },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Box(
-                            modifier = Modifier.padding(vertical = 12.dp),
-                            contentAlignment = Alignment.Center
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 11.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = if (active) tokens.accentPrimary else tokens.textPrimary,
-                                fontWeight = FontWeight.Bold
+                            // Mini layout wireframe preview
+                            PresetMiniWireframe(
+                                preset = preset,
+                                tint = if (active) tokens.accentPrimary else tokens.textMuted
                             )
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (active) tokens.accentPrimary else tokens.textPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = layoutTag,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.textMuted
+                                )
+                            }
                         }
                     }
                 }
@@ -296,6 +316,105 @@ private fun OnboardingFeatureRow(
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, color = tokens.textPrimary)
             Text(body, style = MaterialTheme.typography.bodySmall, color = tokens.textSecondary)
+        }
+    }
+}
+
+@Composable
+private fun PresetMiniWireframe(
+    preset: VisualPreset,
+    tint: Color
+) {
+    val blockColor = tint.copy(alpha = 0.28f)
+    val strongColor = tint.copy(alpha = 0.55f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(42.dp)
+            .padding(horizontal = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        when (preset) {
+            VisualPreset.GARMIN_PERFORMANCE -> {
+                // Hero card + 2-column athletic grid
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(16.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(strongColor)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(blockColor)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(blockColor)
+                    )
+                }
+            }
+
+            VisualPreset.APPLE_HEALTH_CLEAN -> {
+                // Large header bar + single-column full-width Pinned/Highlights cards
+                Box(
+                    modifier = Modifier
+                        .width(28.dp)
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(strongColor)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(14.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(blockColor)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(blockColor)
+                )
+            }
+
+            VisualPreset.GOOGLE_HEALTH_FOCUS -> {
+                // 3-stat tonal pill strip + rounded M3 Focus hero card
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(11.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    repeat(3) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(blockColor)
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(strongColor)
+                )
+            }
         }
     }
 }

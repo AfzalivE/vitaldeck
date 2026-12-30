@@ -107,10 +107,6 @@ fun HealthWidgetCard(
         isEditMode -> BorderStroke(1.5.dp, tokens.accentPrimary.copy(alpha = 0.75f))
         isGoogle -> null
         isApple && !tokens.isDark -> null
-        widget.type == WidgetType.AI_COACH_BRIEF -> BorderStroke(
-            width = if (tokens.cardBorderWidth > 0.dp) tokens.cardBorderWidth else 0.8.dp,
-            color = tokens.accentPrimary.copy(alpha = 0.42f)
-        )
         tokens.cardBorderWidth > 0.dp -> BorderStroke(tokens.cardBorderWidth, tokens.cardBorder)
         else -> null
     }
@@ -1190,48 +1186,22 @@ private fun AiCoachBriefWidgetContent(
     val topSignal = patternReport?.signals?.firstOrNull()
     val headline = aiBrief?.headline ?: patternReport?.dayArchetype ?: "AI Coach Ready"
     val strategy = aiBrief?.todayStrategy
-        ?: "Tap to synthesize non-obvious patterns across sleep, HRV recovery, and workout load."
+        ?: "Train: Sync health data to unlock your daily game plan | Patterns: Correlates sleep, HRV & load"
+    val takeaways = FormatUtils.splitDigestibleTakeaways(
+        raw = strategy,
+        maxItems = when (size) {
+            WidgetSize.HERO -> 3
+            WidgetSize.HALF -> 1
+            else -> 2
+        }
+    )
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.weight(1f)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.AutoAwesome,
-                contentDescription = null,
-                tint = tokens.accentPrimary,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = "AI Coach Brief",
-                style = MaterialTheme.typography.labelLarge,
-                color = tokens.accentPrimary,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = tokens.accentPrimary.copy(alpha = 0.14f)
-        ) {
-            Text(
-                text = aiEngineStatus.state.badgeLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = tokens.accentPrimary,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-            )
-        }
-    }
+    WidgetHeader(
+        title = "AI Coach",
+        icon = Icons.Rounded.AutoAwesome,
+        tint = tokens.accentPrimary,
+        trailingBadge = if (size == WidgetSize.HALF || size == WidgetSize.COMPACT) "Brief" else aiEngineStatus.state.badgeLabel
+    )
 
     Spacer(Modifier.height(8.dp))
     Text(
@@ -1239,57 +1209,83 @@ private fun AiCoachBriefWidgetContent(
         style = MaterialTheme.typography.titleMedium,
         color = tokens.textPrimary,
         fontWeight = FontWeight.Bold,
-        maxLines = 2,
+        maxLines = 1,
         overflow = TextOverflow.Ellipsis
     )
 
-    if (size != WidgetSize.COMPACT) {
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = strategy,
-            style = MaterialTheme.typography.bodySmall,
-            color = tokens.textSecondary,
-            maxLines = if (size == WidgetSize.HERO) 4 else 3,
-            overflow = TextOverflow.Ellipsis
-        )
+    if (size != WidgetSize.COMPACT && takeaways.isNotEmpty()) {
+        Spacer(Modifier.height(8.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            takeaways.forEach { item ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 6.dp)
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(tokens.accentPrimary)
+                    )
+                    Text(
+                        text = if (item.tag != null) "${item.tag} — ${item.body}" else item.body,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.textSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
     }
 
     if (topSignal != null && size != WidgetSize.COMPACT && size != WidgetSize.HALF) {
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         val sigColor = when (topSignal.severity) {
             SignalSeverity.POSITIVE -> tokens.readinessColor
             SignalSeverity.NEUTRAL -> tokens.accentPrimary
             SignalSeverity.CAUTION -> tokens.stressMedColor
             SignalSeverity.ALERT -> tokens.heartColor
         }
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = sigColor.copy(alpha = 0.12f),
-            border = BorderStroke(1.dp, sigColor.copy(alpha = 0.3f)),
-            modifier = Modifier.fillMaxWidth()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(tokens.cardElevated)
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f)
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(sigColor)
+                )
                 Text(
-                    text = "Pattern: ${topSignal.title}",
+                    text = topSignal.title,
                     style = MaterialTheme.typography.labelSmall,
-                    color = sigColor,
+                    color = tokens.textPrimary,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Chat & Adjust →",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = tokens.accentPrimary,
-                    fontWeight = FontWeight.Bold
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "Ask Coach →",
+                style = MaterialTheme.typography.labelSmall,
+                color = tokens.accentPrimary,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }

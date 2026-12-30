@@ -118,4 +118,18 @@ class HealthPatternAnalyzerTest {
         )
         assertTrue(chatReply.contains("Check-in at"))
     }
+
+    @Test
+    fun splitsDigestibleTakeawaysCleanlyWithoutBreakingDecimals() {
+        val piped = "Train: 35m Zone 2 before 4 PM | Guardrail: Cap HR <138 bpm (ACWR 1.3x) | Adapted: Sore legs"
+        val parsedPiped = com.vitaldeck.app.ui.components.FormatUtils.splitDigestibleTakeaways(piped, maxItems = 3)
+        assertEquals(3, parsedPiped.size)
+        assertEquals("Train", parsedPiped[0].tag)
+        assertTrue(parsedPiped[1].body.contains("1.3x"))
+
+        val prose = "HRV rose +12.1% above baseline. Keep effort inside Zone 2 today."
+        val parsedProse = com.vitaldeck.app.ui.components.FormatUtils.splitDigestibleTakeaways(prose, maxItems = 3)
+        assertEquals(2, parsedProse.size)
+        assertTrue(parsedProse[0].body.contains("+12.1%"))
+    }
 }

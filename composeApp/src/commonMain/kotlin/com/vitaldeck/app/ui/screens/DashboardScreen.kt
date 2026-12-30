@@ -608,7 +608,7 @@ private fun GarminDashboardHeader(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -625,15 +625,17 @@ private fun GarminDashboardHeader(
                     modifier = Modifier.weight(1f)
                 )
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    HeaderIconAction(Icons.Rounded.AutoAwesome, "AI Coach", tokens.accentPrimary, onOpenAiCoach)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    CoachHeaderPill(onClick = onOpenAiCoach)
                     HeaderIconAction(
                         if (isSyncing) Icons.Rounded.Sync else Icons.Rounded.Watch,
                         "Wearable Sync",
                         tokens.textSecondary,
                         onOpenWearableHub
                     )
-                    HeaderIconAction(Icons.Rounded.Refresh, "Refresh telemetry", tokens.textSecondary, onRefreshHealth)
                     HeaderIconAction(
                         if (isEditMode) Icons.Rounded.Check else Icons.Rounded.DashboardCustomize,
                         "Customize layout",
@@ -649,11 +651,31 @@ private fun GarminDashboardHeader(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                SourceBadgePill(
-                    label = sourceLabel,
-                    isLive = isLive,
-                    onClick = onOpenSettings
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SourceBadgePill(
+                        label = sourceLabel,
+                        isLive = isLive,
+                        onClick = onOpenSettings
+                    )
+                    Surface(
+                        onClick = onRefreshHealth,
+                        shape = CircleShape,
+                        color = tokens.cardElevated,
+                        modifier = Modifier.size(24.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Refresh telemetry",
+                                tint = tokens.textSecondary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = dateLabel.uppercase(),
                     style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.7.sp),
@@ -687,42 +709,69 @@ private fun AppleDashboardHeader(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 18.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+            .padding(start = 18.dp, end = 16.dp, top = 8.dp, bottom = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Full-width uppercase iOS date + live source kicker (zero truncation)
+        // iOS Top Navigation Bar: Live Source pill on left, Coach pill + circular utilities on right
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onOpenSettings)
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(if (isLive) tokens.readinessColor else tokens.cardioLoadColor)
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SourceBadgePill(
+                    label = sourceLabel,
+                    isLive = isLive,
+                    onClick = onOpenSettings
+                )
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = "Refresh",
+                    tint = tokens.textMuted,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onRefreshHealth)
+                        .padding(3.dp)
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                CoachHeaderPill(onClick = onOpenAiCoach)
+                AppleCircleIconButton(
+                    if (isSyncing) Icons.Rounded.Sync else Icons.Rounded.Watch,
+                    "Wearable Sync",
+                    tokens.textSecondary,
+                    onOpenWearableHub
+                )
+                AppleCircleIconButton(
+                    if (isEditMode) Icons.Rounded.Check else Icons.Rounded.DashboardCustomize,
+                    "Edit",
+                    if (isEditMode) tokens.readinessColor else tokens.textSecondary,
+                    onToggleEditMode
+                )
+                AppleCircleIconButton(Icons.Rounded.Tune, "Settings", tokens.textSecondary, onOpenSettings)
+            }
+        }
+
+        // Authentic iOS Date Kicker + Full-Width 34sp Bold Large Title (zero truncation)
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
-                text = "${dateLabel.uppercase()} • ${sourceLabel.uppercase()}",
+                text = dateLabel.uppercase(),
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontSize = 11.sp,
                     letterSpacing = 0.8.sp,
                     fontWeight = FontWeight.SemiBold
                 ),
                 color = tokens.textMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                maxLines = 1
             )
-        }
-
-        // Signature iOS 34sp Bold Large Display Title with trailing circular icon utilities
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
             Text(
                 text = tabTitle,
                 style = MaterialTheme.typography.headlineLarge.copy(
@@ -733,30 +782,8 @@ private fun AppleDashboardHeader(
                 ),
                 color = tokens.textPrimary,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+                overflow = TextOverflow.Ellipsis
             )
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                AppleCircleIconButton(Icons.Rounded.AutoAwesome, "AI Coach", tokens.accentPrimary, onOpenAiCoach)
-                AppleCircleIconButton(
-                    if (isSyncing) Icons.Rounded.Sync else Icons.Rounded.Watch,
-                    "Wearable Sync",
-                    tokens.textSecondary,
-                    onOpenWearableHub
-                )
-                AppleCircleIconButton(Icons.Rounded.Refresh, "Refresh", tokens.textSecondary, onRefreshHealth)
-                AppleCircleIconButton(
-                    if (isEditMode) Icons.Rounded.Check else Icons.Rounded.DashboardCustomize,
-                    "Edit",
-                    if (isEditMode) tokens.readinessColor else tokens.textSecondary,
-                    onToggleEditMode
-                )
-                AppleCircleIconButton(Icons.Rounded.Tune, "Settings", tokens.textSecondary, onOpenSettings)
-            }
         }
     }
 }
@@ -774,10 +801,10 @@ private fun AppleCircleIconButton(
         shape = CircleShape,
         color = tokens.cardBackground,
         shadowElevation = if (!tokens.isDark) 1.dp else 0.dp,
-        modifier = Modifier.size(31.dp)
+        modifier = Modifier.size(34.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(16.dp))
+            Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(17.dp))
         }
     }
 }
@@ -804,7 +831,7 @@ private fun GoogleDashboardHeader(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -814,7 +841,7 @@ private fun GoogleDashboardHeader(
             Text(
                 text = tabTitle,
                 style = MaterialTheme.typography.headlineMedium.copy(
-                    fontSize = 27.sp,
+                    fontSize = 28.sp,
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = (-0.3).sp
                 ),
@@ -826,9 +853,9 @@ private fun GoogleDashboardHeader(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                GoogleTonalIconButton(Icons.Rounded.AutoAwesome, "AI Coach", tokens.accentPrimary, highlighted = true, onOpenAiCoach)
+                CoachHeaderPill(onClick = onOpenAiCoach)
                 GoogleTonalIconButton(
                     if (isSyncing) Icons.Rounded.Sync else Icons.Rounded.Watch,
                     "Wearable Sync",
@@ -836,7 +863,6 @@ private fun GoogleDashboardHeader(
                     highlighted = false,
                     onOpenWearableHub
                 )
-                GoogleTonalIconButton(Icons.Rounded.Refresh, "Refresh", tokens.textSecondary, highlighted = false, onRefreshHealth)
                 GoogleTonalIconButton(
                     if (isEditMode) Icons.Rounded.Check else Icons.Rounded.DashboardCustomize,
                     "Customize",
@@ -865,6 +891,51 @@ private fun GoogleDashboardHeader(
                 isLive = isLive,
                 onClick = onOpenSettings
             )
+            Surface(
+                onClick = onRefreshHealth,
+                shape = CircleShape,
+                color = tokens.cardElevated,
+                modifier = Modifier.size(24.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Refresh",
+                        tint = tokens.textSecondary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoachHeaderPill(onClick: () -> Unit) {
+    val tokens = LocalVitalDeckTokens.current
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        color = tokens.accentPrimary.copy(alpha = 0.16f)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = "AI Coach",
+                tint = tokens.accentPrimary,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = "Coach",
+                style = MaterialTheme.typography.labelSmall,
+                color = tokens.accentPrimary,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
         }
     }
 }
@@ -882,7 +953,7 @@ private fun GoogleTonalIconButton(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
         color = if (highlighted) tokens.accentPrimary.copy(alpha = 0.16f) else tokens.cardElevated,
-        modifier = Modifier.size(34.dp)
+        modifier = Modifier.size(36.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(18.dp))

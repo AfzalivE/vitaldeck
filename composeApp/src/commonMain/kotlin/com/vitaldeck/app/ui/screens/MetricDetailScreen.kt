@@ -76,6 +76,12 @@ fun MetricDetailScreen(
         WidgetType.BODY_BATTERY
     )
 
+    val cardBorder = if (tokens.cardBorderWidth > 0.dp) {
+        BorderStroke(tokens.cardBorderWidth, tokens.cardBorder)
+    } else {
+        null
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -87,7 +93,7 @@ fun MetricDetailScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -95,7 +101,7 @@ fun MetricDetailScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f)
             ) {
-                IconButton(onClick = onBack) {
+                IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "Back",
@@ -129,27 +135,28 @@ fun MetricDetailScreen(
             if (periodOffset < 0) {
                 Surface(
                     onClick = onJumpToCurrent,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(999.dp),
                     color = accent.copy(alpha = 0.16f),
                     modifier = Modifier.padding(end = 8.dp)
                 ) {
                     Text(
-                        text = "Current",
+                        text = "Today",
                         style = MaterialTheme.typography.labelMedium,
                         color = accent,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                     )
                 }
             }
         }
 
-        // Segmented Timeframe Selector: D | W | M | 6M | Y
+        // Thumb-friendly Segmented Timeframe Selector: D | W | M | 6M | Y
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(tokens.cardBackground)
+                .clip(RoundedCornerShape(16.dp))
+                .background(tokens.cardElevated)
                 .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -158,10 +165,10 @@ fun MetricDetailScreen(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(if (selected) accent else Color.Transparent)
                         .clickable { onSelectRange(item) }
-                        .padding(vertical = 8.dp),
+                        .padding(vertical = 10.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -174,26 +181,34 @@ fun MetricDetailScreen(
             }
         }
 
-        // Period Navigator (< Previous | Period Title | Next >)
+        // Period Navigator (< Previous | Period Title | Next >) with 40dp tonal circular touch targets
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            IconButton(onClick = { onStepPeriod(-1) }) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                    contentDescription = "Previous period",
-                    tint = tokens.textPrimary
-                )
+            Surface(
+                onClick = { onStepPeriod(-1) },
+                shape = CircleShape,
+                color = tokens.cardElevated,
+                modifier = Modifier.size(40.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                        contentDescription = "Previous period",
+                        tint = tokens.textPrimary
+                    )
+                }
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     text = historyData?.periodTitle ?: range.fullLabel,
                     style = MaterialTheme.typography.titleMedium,
-                    color = tokens.textPrimary
+                    color = tokens.textPrimary,
+                    fontWeight = FontWeight.Bold
                 )
                 Text(
                     text = range.fullLabel,
@@ -201,15 +216,20 @@ fun MetricDetailScreen(
                     color = tokens.textMuted
                 )
             }
-            IconButton(
-                onClick = { onStepPeriod(1) },
-                enabled = periodOffset < 0
+            Surface(
+                onClick = { if (periodOffset < 0) onStepPeriod(1) },
+                enabled = periodOffset < 0,
+                shape = CircleShape,
+                color = if (periodOffset < 0) tokens.cardElevated else tokens.cardElevated.copy(alpha = 0.45f),
+                modifier = Modifier.size(40.dp)
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = "Next period",
-                    tint = if (periodOffset < 0) tokens.textPrimary else tokens.textMuted.copy(alpha = 0.35f)
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = "Next period",
+                        tint = if (periodOffset < 0) tokens.textPrimary else tokens.textMuted.copy(alpha = 0.35f)
+                    )
+                }
             }
         }
 
@@ -223,7 +243,7 @@ fun MetricDetailScreen(
                 Surface(
                     shape = RoundedCornerShape(tokens.cardCornerRadius),
                     color = tokens.cardBackground,
-                    border = BorderStroke(tokens.cardBorderWidth, tokens.cardBorder),
+                    border = cardBorder,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -347,7 +367,7 @@ fun MetricDetailScreen(
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = tokens.cardBackground,
-                        border = BorderStroke(tokens.cardBorderWidth, tokens.cardBorder),
+                        border = cardBorder,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -410,7 +430,7 @@ fun MetricDetailScreen(
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = tokens.cardBackground,
-                        border = BorderStroke(tokens.cardBorderWidth, tokens.cardBorder),
+                        border = cardBorder,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
@@ -426,7 +446,7 @@ fun MetricDetailScreen(
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = tokens.cardBackground,
-                        border = BorderStroke(tokens.cardBorderWidth, tokens.cardBorder),
+                        border = cardBorder,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(

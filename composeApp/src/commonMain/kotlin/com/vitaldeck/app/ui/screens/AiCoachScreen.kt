@@ -1,5 +1,6 @@
 package com.vitaldeck.app.ui.screens
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -37,9 +39,12 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.MonitorHeart
@@ -60,7 +65,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,13 +74,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.vitaldeck.app.domain.model.AiChatMessage
 import com.vitaldeck.app.domain.model.AiChatRole
 import com.vitaldeck.app.domain.model.AiCoachBrief
@@ -90,11 +97,18 @@ import com.vitaldeck.app.domain.model.HealthPatternReport
 import com.vitaldeck.app.domain.model.PatternSignal
 import com.vitaldeck.app.domain.model.SignalSeverity
 import com.vitaldeck.app.ui.components.FormatUtils
+import com.vitaldeck.app.ui.components.MetricProgressBar
 import com.vitaldeck.app.ui.theme.LocalVitalDeckTokens
 
 enum class AiCoachTab {
     BRIEF,
     CHAT
+}
+
+private enum class DeepDiveDomain(val label: String) {
+    SLEEP("Sleep"),
+    RECOVERY("Recovery"),
+    TRAINING("Training")
 }
 
 @Composable
@@ -122,6 +136,11 @@ fun AiCoachScreen(
 ) {
     val tokens = LocalVitalDeckTokens.current
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
+    val cardBorder = if (tokens.cardBorderWidth > 0.dp) {
+        BorderStroke(tokens.cardBorderWidth, tokens.cardBorder)
+    } else {
+        null
+    }
 
     Column(
         modifier = Modifier
@@ -129,11 +148,11 @@ fun AiCoachScreen(
             .background(tokens.canvasBackground)
             .statusBarsPadding()
     ) {
-        // Top App Bar
+        // Mobile-First Top App Bar (44dp+ touch targets, compact status subtitle)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -141,14 +160,14 @@ fun AiCoachScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f)
             ) {
-                IconButton(onClick = onBack) {
+                IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "Back",
                         tint = tokens.textPrimary
                     )
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = "AI Coach",
                         style = MaterialTheme.typography.titleLarge,
@@ -156,18 +175,47 @@ fun AiCoachScreen(
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        EngineStatusPill(engineStatus = engineStatus)
-                    }
+                    EngineStatusSubtitle(engineStatus = engineStatus)
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                // One-tap Coaching Style pill (cycles Balanced -> Performance -> Recovery-First)
+                Surface(
+                    onClick = {
+                        val entries = CoachingTone.entries
+                        val next = entries[(entries.indexOf(memory.coachingTone) + 1) % entries.size]
+                        onSelectTone(next)
+                    },
+                    shape = RoundedCornerShape(999.dp),
+                    color = tokens.cardElevated
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = "Coaching style",
+                            tint = tokens.accentPrimary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = memory.coachingTone.displayName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+
                 if (activeTab == AiCoachTab.CHAT && chatMessages.isNotEmpty()) {
-                    IconButton(onClick = onClearChat, modifier = Modifier.size(38.dp)) {
+                    IconButton(onClick = onClearChat, modifier = Modifier.size(42.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
                             contentDescription = "Clear chat",
@@ -175,7 +223,7 @@ fun AiCoachScreen(
                         )
                     }
                 }
-                IconButton(onClick = onRefreshBrief, modifier = Modifier.size(38.dp)) {
+                IconButton(onClick = onRefreshBrief, modifier = Modifier.size(42.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
                         contentDescription = "Regenerate brief",
@@ -187,8 +235,7 @@ fun AiCoachScreen(
 
         // AICore Model Provisioning / Status Banner when needed
         if (engineStatus.state == AiEngineState.DOWNLOADABLE ||
-            engineStatus.state == AiEngineState.DOWNLOADING ||
-            engineStatus.state == AiEngineState.UNAVAILABLE_FALLBACK
+            engineStatus.state == AiEngineState.DOWNLOADING
         ) {
             AiCoreStatusBanner(
                 engineStatus = engineStatus,
@@ -198,28 +245,28 @@ fun AiCoachScreen(
             )
         }
 
-        // Segmented Switcher: Brief & Patterns | Coach Chat
+        // Thumb-Friendly Segmented Switcher: Daily Brief | Ask Coach
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             color = tokens.cardElevated,
-            border = BorderStroke(1.dp, tokens.cardBorder)
+            border = cardBorder
         ) {
             Row(
                 modifier = Modifier.padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 AiSegmentButton(
-                    label = "Brief & Patterns",
+                    label = "Daily Brief",
                     icon = Icons.Rounded.Insights,
                     selected = activeTab == AiCoachTab.BRIEF,
                     onClick = { activeTab = AiCoachTab.BRIEF },
                     modifier = Modifier.weight(1f)
                 )
                 AiSegmentButton(
-                    label = if (chatMessages.isNotEmpty()) "Coach Chat (${chatMessages.size / 2})" else "Coach Chat",
+                    label = if (chatMessages.isNotEmpty()) "Ask Coach (${chatMessages.size / 2})" else "Ask Coach",
                     icon = Icons.Rounded.Forum,
                     selected = activeTab == AiCoachTab.CHAT,
                     onClick = { activeTab = AiCoachTab.CHAT },
@@ -235,7 +282,6 @@ fun AiCoachScreen(
                 patternReport = patternReport,
                 brief = brief,
                 memory = memory,
-                onSelectTone = onSelectTone,
                 onApplyQuickAdjustment = onApplyQuickAdjustment,
                 onRemoveTodayFeedback = onRemoveTodayFeedback,
                 onJumpToChat = { activeTab = AiCoachTab.CHAT },
@@ -270,41 +316,33 @@ fun AiCoachScreen(
 }
 
 @Composable
-private fun EngineStatusPill(engineStatus: AiEngineStatus) {
+private fun EngineStatusSubtitle(engineStatus: AiEngineStatus) {
     val tokens = LocalVitalDeckTokens.current
     val isAiCoreActive = engineStatus.state == AiEngineState.READY_AICORE_FAST ||
         engineStatus.state == AiEngineState.READY_AICORE_DEFAULT
-    val pillColor = when {
-        isAiCoreActive -> tokens.accentPrimary
+    val dotColor = when {
+        isAiCoreActive -> tokens.readinessColor
         engineStatus.state == AiEngineState.DOWNLOADABLE || engineStatus.state == AiEngineState.DOWNLOADING ->
             tokens.stressMedColor
-        else -> tokens.textSecondary
+        else -> tokens.accentPrimary
     }
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = pillColor.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, pillColor.copy(alpha = 0.4f))
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.AutoAwesome,
-                contentDescription = null,
-                tint = pillColor,
-                modifier = Modifier.size(12.dp)
-            )
-            Text(
-                text = engineStatus.state.badgeLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = pillColor,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                softWrap = false
-            )
-        }
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(dotColor)
+        )
+        Text(
+            text = engineStatus.state.badgeLabel,
+            style = MaterialTheme.typography.labelSmall,
+            color = tokens.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -319,8 +357,7 @@ private fun AiCoreStatusBanner(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        color = tokens.cardElevated,
-        border = BorderStroke(1.dp, tokens.accentPrimary.copy(alpha = 0.35f))
+        color = tokens.cardElevated
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -336,7 +373,7 @@ private fun AiCoreStatusBanner(
                         text = when (engineStatus.state) {
                             AiEngineState.DOWNLOADABLE -> "Gemini Nano 4 Fast Available"
                             AiEngineState.DOWNLOADING -> "Downloading Gemini Nano 4 Fast"
-                            else -> "Local Cross-Metric Pattern Engine"
+                            else -> "On-Device Pattern Engine"
                         },
                         style = MaterialTheme.typography.labelLarge,
                         color = tokens.textPrimary,
@@ -407,11 +444,11 @@ private fun AiSegmentButton(
     Surface(
         onClick = onClick,
         modifier = modifier,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(12.dp),
         color = if (selected) tokens.accentPrimary else Color.Transparent
     ) {
         Row(
-            modifier = Modifier.padding(vertical = 9.dp, horizontal = 10.dp),
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -442,7 +479,6 @@ private fun AiBriefAndPatternsContent(
     patternReport: HealthPatternReport,
     brief: AiCoachBrief?,
     memory: AiCoachMemory,
-    onSelectTone: (CoachingTone) -> Unit,
     onApplyQuickAdjustment: (String) -> Unit,
     onRemoveTodayFeedback: (String) -> Unit,
     onJumpToChat: () -> Unit,
@@ -450,12 +486,35 @@ private fun AiBriefAndPatternsContent(
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalVitalDeckTokens.current
+    var selectedDomain by remember { mutableStateOf(DeepDiveDomain.SLEEP) }
+    var expandedSignalId by remember(patternReport.signals.firstOrNull()?.id) {
+        mutableStateOf(patternReport.signals.firstOrNull()?.id)
+    }
+
+    val cardBorder = if (tokens.cardBorderWidth > 0.dp) {
+        BorderStroke(tokens.cardBorderWidth, tokens.cardBorder)
+    } else {
+        null
+    }
+
     val quickAdjustments = listOf(
         "Legs feel sore today",
         "Only 30 min to train",
-        "Late meal / restless sleep",
+        "Restless sleep",
         "Feeling run down",
         "Want to push harder"
+    )
+
+    val todayTakeaways = FormatUtils.splitDigestibleTakeaways(
+        raw = brief?.todayStrategy
+            ?: "Sync: Connect Health Connect or Demo Mode | Plan: Unlocks daily training & recovery actions",
+        maxItems = 3
+    )
+
+    val daySoFarTakeaways = FormatUtils.splitDigestibleTakeaways(
+        raw = brief?.daySoFarInsight?.takeIf { it.isNotBlank() }
+            ?: "Pace: Sync today's metrics for live energy & stress pacing | Next: Check back after wearing your device",
+        maxItems = 2
     )
 
     LazyColumn(
@@ -463,126 +522,110 @@ private fun AiBriefAndPatternsContent(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Coaching Tone Selector
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Tune,
-                    contentDescription = null,
-                    tint = tokens.textMuted,
-                    modifier = Modifier.size(16.dp)
-                )
-                CoachingTone.entries.forEach { tone ->
-                    val selected = memory.coachingTone == tone
-                    Surface(
-                        onClick = { onSelectTone(tone) },
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (selected) tokens.accentPrimary.copy(alpha = 0.18f) else tokens.cardBackground,
-                        border = BorderStroke(
-                            1.dp,
-                            if (selected) tokens.accentPrimary else tokens.cardBorder
-                        ),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(vertical = 7.dp, horizontal = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = tone.displayName,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (selected) tokens.accentPrimary else tokens.textSecondary,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Hero Card: How to Take Today
+        // 1. HERO CARD: Today's Game Plan (Readiness Badge + Headline + 3 Scannable Action Rows)
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(tokens.cardCornerRadius),
                 color = tokens.cardBackground,
-                border = BorderStroke(1.2.dp, tokens.accentPrimary.copy(alpha = 0.5f))
+                border = cardBorder
             ) {
                 Column(
-                    modifier = Modifier
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    tokens.accentPrimary.copy(alpha = 0.12f),
-                                    Color.Transparent
-                                )
-                            )
-                        )
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        // At-a-glance Readiness Score Badge
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = tokens.readinessColor.copy(alpha = 0.15f),
+                            modifier = Modifier.size(56.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = tokens.accentPrimary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "HOW TO TAKE TODAY",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = tokens.accentPrimary,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = "${insights.readinessScore}",
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontSize = 21.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    ),
+                                    color = tokens.readinessColor
+                                )
+                                Text(
+                                    text = "READY",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 8.5.sp,
+                                        letterSpacing = 0.6.sp
+                                    ),
+                                    color = tokens.readinessColor,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
-                        if (brief?.isGenerating == true) {
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(13.dp),
-                                    strokeWidth = 2.dp,
-                                    color = tokens.accentPrimary
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = tokens.accentPrimary,
+                                    modifier = Modifier.size(14.dp)
                                 )
                                 Text(
-                                    text = "Synthesizing...",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = tokens.accentPrimary
+                                    text = "TODAY'S GAME PLAN",
+                                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
+                                    color = tokens.accentPrimary,
+                                    fontWeight = FontWeight.Bold
                                 )
+                                if (brief?.isGenerating == true) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(11.dp),
+                                        strokeWidth = 1.8.dp,
+                                        color = tokens.accentPrimary
+                                    )
+                                }
                             }
+                            Text(
+                                text = brief?.headline ?: patternReport.dayArchetype,
+                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
+                                color = tokens.textPrimary,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
 
-                    Text(
-                        text = brief?.headline ?: patternReport.dayArchetype,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = tokens.textPrimary,
-                        fontWeight = FontWeight.Bold
-                    )
+                    // Scannable Action Takeaways (no dense paragraph!)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(tokens.cardElevated)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        todayTakeaways.forEach { item ->
+                            DigestibleBulletRow(
+                                takeaway = item,
+                                accent = tokens.accentPrimary
+                            )
+                        }
+                    }
 
-                    Text(
-                        text = brief?.todayStrategy
-                            ?: "Sync health metrics or enable Demo Mode to generate a physiological day strategy.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = tokens.textPrimary
-                    )
-
-                    // Compact cross-metric telemetry strip
+                    // Compact 3-Stat Physiological Evidence Strip
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -590,47 +633,27 @@ private fun AiBriefAndPatternsContent(
                         MetricMicroChip(
                             label = "HRV vs Base",
                             value = "${if (patternReport.hrvDeltaPercent >= 0) "+" else ""}${FormatUtils.formatOneDecimal(patternReport.hrvDeltaPercent)}%",
+                            valueColor = if (patternReport.hrvDeltaPercent >= -2.0) tokens.readinessColor else tokens.stressMedColor,
                             modifier = Modifier.weight(1f)
                         )
                         MetricMicroChip(
                             label = "Deep / REM",
-                            value = "${patternReport.deepPercent}% / ${patternReport.remPercent}%",
+                            value = "${patternReport.deepPercent}%/${patternReport.remPercent}%",
+                            valueColor = tokens.sleepColor,
                             modifier = Modifier.weight(1f)
                         )
                         MetricMicroChip(
-                            label = "ACWR",
-                            value = patternReport.acwr?.let { FormatUtils.formatOneDecimal(it) } ?: "—",
+                            label = "Load Ratio",
+                            value = patternReport.acwr?.let { "${FormatUtils.formatOneDecimal(it)}x" } ?: "${insights.cardioLoadToday}",
+                            valueColor = tokens.cardioLoadColor,
                             modifier = Modifier.weight(1f)
                         )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Engine: ${brief?.engineUsed ?: "On-Device"}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = tokens.textMuted
-                        )
-                        TextButton(
-                            onClick = onJumpToChat,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = "Adjust via Chat →",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = tokens.accentPrimary,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
                     }
                 }
             }
         }
 
-        // Live Intraday Check-In Card: How's the Day Going So Far?
+        // 2. LIVE INTRADAY CHECK-IN CARD: Right Now ("How's Today Going?")
         item {
             val statusColor = when {
                 patternReport.daySoFarStatus.contains("High Drain") ||
@@ -643,10 +666,10 @@ private fun AiBriefAndPatternsContent(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(tokens.cardCornerRadius),
                 color = tokens.cardBackground,
-                border = BorderStroke(1.dp, statusColor.copy(alpha = 0.42f))
+                border = cardBorder
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
@@ -666,47 +689,72 @@ private fun AiBriefAndPatternsContent(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "HOW'S THE DAY GOING SO FAR?",
-                                style = MaterialTheme.typography.labelMedium,
+                                text = "DAY SO FAR",
+                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
                                 color = statusColor,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                fontWeight = FontWeight.Bold
                             )
-                        }
-                        if (patternReport.currentTimeLabel.isNotBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = statusColor.copy(alpha = 0.14f)
-                            ) {
+                            if (patternReport.currentTimeLabel.isNotBlank()) {
                                 Text(
-                                    text = patternReport.currentTimeLabel,
+                                    text = "• ${patternReport.currentTimeLabel}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = statusColor,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    color = tokens.textMuted
                                 )
                             }
                         }
+
+                        Surface(
+                            onClick = onAskDaySoFar,
+                            shape = RoundedCornerShape(999.dp),
+                            color = statusColor.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "Check in →",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = statusColor,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
 
-                    if (patternReport.daySoFarStatus.isNotBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
                         Text(
-                            text = patternReport.daySoFarStatus,
+                            text = patternReport.daySoFarStatus.ifBlank { "Tracking Today's Pace" },
                             style = MaterialTheme.typography.titleMedium,
                             color = tokens.textPrimary,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (patternReport.dayProgressPercent > 0) {
+                            Text(
+                                text = "${patternReport.dayProgressPercent}% of day",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.textMuted
+                            )
+                        }
+                    }
+
+                    if (patternReport.dayProgressPercent > 0) {
+                        MetricProgressBar(
+                            progress = (patternReport.dayProgressPercent / 100f).coerceIn(0.05f, 1f),
+                            color = statusColor,
+                            height = 5.dp
                         )
                     }
 
-                    Text(
-                        text = brief?.daySoFarInsight?.takeIf { it.isNotBlank() }
-                            ?: "Sync today's telemetry to evaluate your live energy burn rate, daytime stress trajectory, and step pacing.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.textSecondary
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        daySoFarTakeaways.forEach { item ->
+                            DigestibleBulletRow(
+                                takeaway = item,
+                                accent = statusColor
+                            )
+                        }
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -720,46 +768,41 @@ private fun AiBriefAndPatternsContent(
                             modifier = Modifier.weight(1f)
                         )
                         MetricMicroChip(
-                            label = "Battery / Drain",
+                            label = "Battery",
                             value = "${insights.bodyBatteryCurrent} (-${insights.bodyBatteryDrain})",
                             modifier = Modifier.weight(1f)
                         )
                         MetricMicroChip(
-                            label = "Stress / HR",
+                            label = "Stress • HR",
                             value = "${snapshot.stressAverage} • ${snapshot.currentHeartRateBpm}",
                             modifier = Modifier.weight(1f)
                         )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        TextButton(
-                            onClick = onAskDaySoFar,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = "Check in via Chat →",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = statusColor,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
                     }
                 }
             }
         }
 
-        // Quick Adjustment Feedback Row
+        // 3. 1-TAP QUICK ADJUST PILLS (Thumb-friendly 38dp touch height)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Quick Adjust Today's Plan",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = tokens.textSecondary,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "How Are You Feeling Today?",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = tokens.textPrimary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Tap to adapt plan",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.textMuted
+                    )
+                }
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -773,23 +816,34 @@ private fun AiBriefAndPatternsContent(
                                 if (active) onRemoveTodayFeedback(preset) else onApplyQuickAdjustment(preset)
                             },
                             shape = RoundedCornerShape(999.dp),
-                            color = if (active) tokens.accentPrimary.copy(alpha = 0.2f) else tokens.cardBackground,
-                            border = BorderStroke(
-                                1.dp,
-                                if (active) tokens.accentPrimary else tokens.cardBorder
-                            )
+                            color = if (active) tokens.accentPrimary else tokens.cardBackground,
+                            border = if (active) null else cardBorder
                         ) {
-                            Text(
-                                text = preset,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (active) tokens.accentPrimary else tokens.textSecondary,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                if (active) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                                Text(
+                                    text = preset,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (active) MaterialTheme.colorScheme.onPrimary else tokens.textSecondary,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
                         }
                     }
                 }
 
-                if (memory.todayFeedback.isNotEmpty() || memory.preferences.isNotEmpty()) {
+                if (memory.todayFeedback.isNotEmpty()) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -806,63 +860,253 @@ private fun AiBriefAndPatternsContent(
             }
         }
 
-        // Non-Obvious Cross-Metric Signals
-        if (patternReport.signals.isNotEmpty()) {
+        // 4. UNIFIED INTERACTIVE DOMAIN BREAKDOWN (Sleep | Recovery | Training in ONE compact card!)
+        if (brief != null) {
             item {
-                Text(
-                    text = "DETECTED CROSS-METRIC PATTERNS (${patternReport.signals.size})",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = tokens.textSecondary,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            items(patternReport.signals, key = { it.id }) { signal ->
-                PatternSignalCard(signal = signal)
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateContentSize(),
+                    shape = RoundedCornerShape(tokens.cardCornerRadius),
+                    color = tokens.cardBackground,
+                    border = cardBorder
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "System Breakdown",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = tokens.textPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        // 3-Pill Domain Selector
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(tokens.cardElevated)
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            DeepDiveDomain.entries.forEach { domain ->
+                                val selected = selectedDomain == domain
+                                val domainIcon = when (domain) {
+                                    DeepDiveDomain.SLEEP -> Icons.Rounded.Bedtime
+                                    DeepDiveDomain.RECOVERY -> Icons.Rounded.MonitorHeart
+                                    DeepDiveDomain.TRAINING -> Icons.AutoMirrored.Rounded.DirectionsRun
+                                }
+                                val domainColor = when (domain) {
+                                    DeepDiveDomain.SLEEP -> tokens.sleepColor
+                                    DeepDiveDomain.RECOVERY -> tokens.readinessColor
+                                    DeepDiveDomain.TRAINING -> tokens.cardioLoadColor
+                                }
+                                Surface(
+                                    onClick = { selectedDomain = domain },
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = if (selected) tokens.cardBackground else Color.Transparent,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = domainIcon,
+                                            contentDescription = null,
+                                            tint = if (selected) domainColor else tokens.textMuted,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            text = domain.label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (selected) tokens.textPrimary else tokens.textSecondary,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        val (activeAccent, metricSummary, rawDomainText) = when (selectedDomain) {
+                            DeepDiveDomain.SLEEP -> Triple(
+                                tokens.sleepColor,
+                                "${FormatUtils.formatDurationMinutes(snapshot.sleepSummary.totalMinutes)} • ${patternReport.deepPercent}% Deep • ${patternReport.remPercent}% REM • ${snapshot.sleepSummary.efficiencyPercent}% eff.",
+                                brief.sleepInsight
+                            )
+                            DeepDiveDomain.RECOVERY -> Triple(
+                                tokens.readinessColor,
+                                "HRV ${FormatUtils.formatOneDecimal(snapshot.hrvMs)} ms • RHR ${snapshot.restingHeartRateBpm} bpm • Battery ${insights.bodyBatteryCurrent}/100",
+                                brief.recoveryInsight
+                            )
+                            DeepDiveDomain.TRAINING -> Triple(
+                                tokens.cardioLoadColor,
+                                "Cardio Load ${insights.cardioLoadToday} (${insights.cardioLoadStatus}) • Target ${insights.cardioLoadTargetMin}–${insights.cardioLoadTargetMax}",
+                                brief.workoutInsight
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = activeAccent.copy(alpha = 0.12f)
+                        ) {
+                            Text(
+                                text = metricSummary,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = activeAccent,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+
+                        val domainBullets = FormatUtils.splitDigestibleTakeaways(rawDomainText, maxItems = 3)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            domainBullets.forEach { item ->
+                                DigestibleBulletRow(
+                                    takeaway = item,
+                                    accent = activeAccent
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
-        // Deep Domain Insights
-        if (brief != null) {
+        // 5. PROGRESSIVE-DISCLOSURE DETECTED PATTERNS (Top signal open, others tap-to-expand)
+        if (patternReport.signals.isNotEmpty()) {
             item {
-                Text(
-                    text = "DEEP SYSTEM ANALYSIS",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = tokens.textSecondary,
-                    fontWeight = FontWeight.Bold
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Detected Signals (${patternReport.signals.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = tokens.textPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Tap to expand",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.textMuted
+                    )
+                }
+            }
+            itemsIndexed(patternReport.signals, key = { _, sig -> sig.id }) { _, signal ->
+                val isExpanded = expandedSignalId == signal.id
+                PatternSignalAccordionCard(
+                    signal = signal,
+                    expanded = isExpanded,
+                    cardBorder = cardBorder,
+                    onToggle = {
+                        expandedSignalId = if (isExpanded) null else signal.id
+                    }
                 )
             }
-            item {
-                DeepDomainInsightCard(
-                    title = "Sleep Architecture",
-                    body = brief.sleepInsight,
-                    icon = Icons.Rounded.Bedtime,
-                    accent = tokens.sleepColor
-                )
-            }
-            item {
-                DeepDomainInsightCard(
-                    title = "Autonomic Recovery",
-                    body = brief.recoveryInsight,
-                    icon = Icons.Rounded.MonitorHeart,
-                    accent = tokens.readinessColor
-                )
-            }
-            item {
-                DeepDomainInsightCard(
-                    title = "Training & Load Strategy",
-                    body = brief.workoutInsight,
-                    icon = Icons.AutoMirrored.Rounded.DirectionsRun,
-                    accent = tokens.cardioLoadColor
-                )
+        }
+
+        // Bottom CTA to open interactive Coach Chat
+        item {
+            Surface(
+                onClick = onJumpToChat,
+                shape = RoundedCornerShape(16.dp),
+                color = tokens.cardElevated,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Forum,
+                            contentDescription = null,
+                            tint = tokens.accentPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "Have a constraint or question?",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = tokens.textPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Chat privately on-device with ${brief?.engineUsed ?: "AI Coach"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.textSecondary
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Ask →",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = tokens.accentPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
 
         item {
             Text(
-                text = "Runs privately on-device via Android AICore & VitalDeck Pattern Engine. Insights are informational and not medical advice.",
+                text = "100% private on-device inference via Android AICore & VitalDeck Pattern Engine. Informational only, not medical advice.",
                 style = MaterialTheme.typography.labelSmall,
                 color = tokens.textMuted,
-                modifier = Modifier.padding(top = 4.dp, bottom = 12.dp)
+                modifier = Modifier.padding(top = 2.dp, bottom = 12.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun DigestibleBulletRow(
+    takeaway: FormatUtils.DigestibleTakeaway,
+    accent: Color
+) {
+    val tokens = LocalVitalDeckTokens.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(top = 6.dp)
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(accent)
+        )
+        if (takeaway.tag != null) {
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(color = tokens.textPrimary, fontWeight = FontWeight.Bold)) {
+                        append("${takeaway.tag}: ")
+                    }
+                    withStyle(SpanStyle(color = tokens.textSecondary)) {
+                        append(takeaway.body)
+                    }
+                },
+                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 19.sp),
+                modifier = Modifier.weight(1f)
+            )
+        } else {
+            Text(
+                text = takeaway.body,
+                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 19.sp),
+                color = tokens.textSecondary,
+                modifier = Modifier.weight(1f)
             )
         }
     }
@@ -872,40 +1116,42 @@ private fun AiBriefAndPatternsContent(
 private fun MetricMicroChip(
     label: String,
     value: String,
+    valueColor: Color? = null,
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalVitalDeckTokens.current
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(10.dp),
-        color = tokens.cardElevated,
-        border = BorderStroke(1.dp, tokens.cardBorder)
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(tokens.cardElevated)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = tokens.textMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.labelLarge,
-                color = tokens.textPrimary,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = tokens.textMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge,
+            color = valueColor ?: tokens.textPrimary,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
 @Composable
-private fun PatternSignalCard(signal: PatternSignal) {
+private fun PatternSignalAccordionCard(
+    signal: PatternSignal,
+    expanded: Boolean,
+    cardBorder: BorderStroke?,
+    onToggle: () -> Unit
+) {
     val tokens = LocalVitalDeckTokens.current
     val accent = when (signal.severity) {
         SignalSeverity.POSITIVE -> tokens.readinessColor
@@ -915,14 +1161,17 @@ private fun PatternSignalCard(signal: PatternSignal) {
     }
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        onClick = onToggle,
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(),
         shape = RoundedCornerShape(tokens.cardCornerRadius),
         color = tokens.cardBackground,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.42f))
+        border = cardBorder
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -931,108 +1180,52 @@ private fun PatternSignalCard(signal: PatternSignal) {
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(8.dp)
+                            .size(9.dp)
                             .clip(CircleShape)
                             .background(accent)
                     )
-                    Text(
-                        text = signal.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = tokens.textPrimary,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = signal.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = tokens.textPrimary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = signal.metricEvidence,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-                Spacer(Modifier.width(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = accent.copy(alpha = 0.14f)
-                ) {
-                    Text(
-                        text = signal.category.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = accent,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                    )
-                }
-            }
 
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = tokens.cardElevated
-            ) {
-                Text(
-                    text = signal.metricEvidence,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = tokens.textSecondary,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "Collapse" else "Expand",
+                    tint = tokens.textMuted,
+                    modifier = Modifier.size(20.dp)
                 )
             }
 
-            Text(
-                text = signal.insight,
-                style = MaterialTheme.typography.bodySmall,
-                color = tokens.textPrimary
-            )
-        }
-    }
-}
-
-@Composable
-private fun DeepDomainInsightCard(
-    title: String,
-    body: String,
-    icon: ImageVector,
-    accent: Color
-) {
-    val tokens = LocalVitalDeckTokens.current
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(tokens.cardCornerRadius),
-        color = tokens.cardBackground,
-        border = BorderStroke(1.dp, tokens.cardBorder)
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(accent.copy(alpha = 0.15f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(16.dp)
-                    )
+            if (expanded) {
+                HorizontalDivider(thickness = 0.6.dp, color = tokens.cardBorder.copy(alpha = 0.5f))
+                val points = FormatUtils.splitDigestibleTakeaways(signal.insight, maxItems = 2)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    points.forEach { pt ->
+                        DigestibleBulletRow(takeaway = pt, accent = accent)
+                    }
                 }
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = tokens.textPrimary,
-                    fontWeight = FontWeight.Bold
-                )
             }
-            Text(
-                text = body,
-                style = MaterialTheme.typography.bodyMedium,
-                color = tokens.textSecondary
-            )
         }
     }
 }
@@ -1053,9 +1246,16 @@ private fun AiCoachChatContent(
 ) {
     val tokens = LocalVitalDeckTokens.current
     var inputText by remember { mutableStateOf("") }
+    var isMemoryExpanded by remember { mutableStateOf(false) }
     var showAddPreferenceRow by remember { mutableStateOf(false) }
     var preferenceDraft by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
+
+    val cardBorder = if (tokens.cardBorderWidth > 0.dp) {
+        BorderStroke(tokens.cardBorderWidth, tokens.cardBorder)
+    } else {
+        null
+    }
 
     LaunchedEffect(messages.size, messages.lastOrNull()?.text?.length) {
         if (messages.isNotEmpty()) {
@@ -1063,40 +1263,52 @@ private fun AiCoachChatContent(
         }
     }
 
-    val suggestedPrompts = listOf(
-        "How is my day going so far?",
-        "Why did my HRV & sleep pattern happen?",
-        "My legs are sore — adjust today's workout",
-        "I only have 30 minutes to train today"
+    val quickFollowUps = listOf(
+        "How's my day going?",
+        "Adjust today's workout",
+        "Explain my HRV & sleep",
+        "Only 30m to train"
     )
+
+    val totalContextCount = memory.preferences.size + memory.todayFeedback.size
+    val memorySummaryLabel = when {
+        totalContextCount == 0 -> "Add goals or today's notes"
+        else -> buildList {
+            if (memory.preferences.isNotEmpty()) add("${memory.preferences.size} goal${if (memory.preferences.size > 1) "s" else ""}")
+            if (memory.todayFeedback.isNotEmpty()) add("${memory.todayFeedback.size} note${if (memory.todayFeedback.size > 1) "s" else ""}")
+        }.joinToString(" • ")
+    }
 
     Column(
         modifier = modifier
             .imePadding()
             .navigationBarsPadding()
     ) {
-        // Active Memory / Coaching Constraints Bar
+        // Sleek Collapsible 1-Line Mobile Memory Bar (frees 80%+ of screen for chat!)
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
+                .padding(horizontal = 16.dp, vertical = 4.dp)
+                .animateContentSize(),
             shape = RoundedCornerShape(14.dp),
             color = tokens.cardElevated,
-            border = BorderStroke(1.dp, tokens.cardBorder)
+            border = cardBorder
         ) {
             Column(
-                modifier = Modifier.padding(10.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { isMemoryExpanded = !isMemoryExpanded },
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
                         modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Psychology,
@@ -1105,7 +1317,7 @@ private fun AiCoachChatContent(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "Coach Memory",
+                            text = memorySummaryLabel,
                             style = MaterialTheme.typography.labelMedium,
                             color = tokens.textPrimary,
                             fontWeight = FontWeight.SemiBold,
@@ -1113,7 +1325,11 @@ private fun AiCoachChatContent(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         if (memory.todayFeedback.isNotEmpty()) {
                             Surface(
                                 onClick = onUpdateBriefFromFeedback,
@@ -1131,93 +1347,94 @@ private fun AiCoachChatContent(
                                 )
                             }
                         }
-                        Surface(
-                            onClick = { showAddPreferenceRow = !showAddPreferenceRow },
-                            shape = RoundedCornerShape(999.dp),
-                            color = tokens.cardBackground,
-                            border = BorderStroke(1.dp, tokens.cardBorder)
+                        Icon(
+                            imageVector = if (isMemoryExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = "Toggle memory",
+                            tint = tokens.textSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                if (isMemoryExpanded) {
+                    if (totalContextCount > 0) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Icon(Icons.Rounded.Add, null, Modifier.size(12.dp), tint = tokens.textSecondary)
-                                Text(
-                                    text = "Goal",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = tokens.textSecondary,
-                                    maxLines = 1,
-                                    softWrap = false
+                            memory.preferences.forEach { pref ->
+                                RemovableMemoryChip(
+                                    text = "Goal: $pref",
+                                    accent = tokens.readinessColor,
+                                    onRemove = { onRemovePreference(pref) }
+                                )
+                            }
+                            memory.todayFeedback.forEach { fb ->
+                                RemovableMemoryChip(
+                                    text = "Today: $fb",
+                                    accent = tokens.accentPrimary,
+                                    onRemove = { onRemoveTodayFeedback(fb) }
                                 )
                             }
                         }
                     }
-                }
 
-                if (showAddPreferenceRow) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = preferenceDraft,
-                            onValueChange = { preferenceDraft = it },
-                            placeholder = {
-                                Text(
-                                    "e.g. Marathon in Oct, prefer morning lifts",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                            textStyle = MaterialTheme.typography.bodySmall.copy(color = tokens.textPrimary),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = tokens.accentPrimary,
-                                unfocusedBorderColor = tokens.cardBorder
-                            )
-                        )
-                        Button(
-                            onClick = {
-                                if (preferenceDraft.isNotBlank()) {
-                                    onAddPreference(preferenceDraft)
-                                    preferenceDraft = ""
-                                    showAddPreferenceRow = false
-                                }
-                            },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = tokens.accentPrimary)
+                    if (showAddPreferenceRow) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text("Save", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                }
-
-                if (memory.preferences.isEmpty() && memory.todayFeedback.isEmpty()) {
-                    Text(
-                        text = "Share soreness, schedule constraints, or training goals in chat — the AI automatically adapts your advice.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tokens.textMuted
-                    )
-                } else {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        memory.preferences.forEach { pref ->
-                            RemovableMemoryChip(
-                                text = "Goal: $pref",
-                                accent = tokens.readinessColor,
-                                onRemove = { onRemovePreference(pref) }
+                            OutlinedTextField(
+                                value = preferenceDraft,
+                                onValueChange = { preferenceDraft = it },
+                                placeholder = {
+                                    Text(
+                                        "e.g. 10K race in Oct, morning workouts",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                                textStyle = MaterialTheme.typography.bodySmall.copy(color = tokens.textPrimary),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = tokens.accentPrimary,
+                                    unfocusedBorderColor = tokens.cardBorder
+                                )
                             )
+                            Button(
+                                onClick = {
+                                    if (preferenceDraft.isNotBlank()) {
+                                        onAddPreference(preferenceDraft)
+                                        preferenceDraft = ""
+                                        showAddPreferenceRow = false
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = tokens.accentPrimary)
+                            ) {
+                                Text("Save", style = MaterialTheme.typography.labelMedium)
+                            }
                         }
-                        memory.todayFeedback.forEach { fb ->
-                            RemovableMemoryChip(
-                                text = "Today: $fb",
-                                accent = tokens.accentPrimary,
-                                onRemove = { onRemoveTodayFeedback(fb) }
-                            )
+                    } else {
+                        Surface(
+                            onClick = { showAddPreferenceRow = true },
+                            shape = RoundedCornerShape(999.dp),
+                            color = tokens.cardBackground
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Rounded.Add, null, Modifier.size(13.dp), tint = tokens.accentPrimary)
+                                Text(
+                                    text = "Add Persistent Goal",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.accentPrimary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
                 }
@@ -1239,7 +1456,7 @@ private fun AiCoachChatContent(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(tokens.cardCornerRadius),
                         color = tokens.cardBackground,
-                        border = BorderStroke(1.dp, tokens.cardBorder)
+                        border = cardBorder
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
@@ -1263,48 +1480,54 @@ private fun AiCoachChatContent(
                                 )
                             }
                             Text(
-                                text = "I have today's live biometrics loaded (${patternReport.dayArchetype}, ${patternReport.signals.size} cross-metric signals). Ask why a pattern happened, tell me how your body feels, or change how aggressive my coaching is.",
+                                text = "Today's biometrics are loaded (${patternReport.dayArchetype}). Tell me how you feel, how much time you have, or ask about any metric.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = tokens.textSecondary
                             )
-
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                suggestedPrompts.forEach { prompt ->
-                                    Surface(
-                                        onClick = { onSendMessage(prompt) },
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = tokens.cardElevated,
-                                        border = BorderStroke(1.dp, tokens.cardBorder),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            text = prompt,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = tokens.accentPrimary,
-                                            fontWeight = FontWeight.Medium,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
-                                        )
-                                    }
-                                }
-                            }
                         }
                     }
                 }
             } else {
                 items(messages, key = { it.id }) { msg ->
-                    ChatMessageBubble(message = msg)
+                    ChatMessageBubble(message = msg, cardBorder = cardBorder)
                 }
             }
         }
 
-        HorizontalDivider(color = tokens.cardBorder, thickness = 1.dp)
+        // Quick 1-Tap Follow-Up Prompt Strip right above keyboard composer
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            quickFollowUps.forEach { prompt ->
+                Surface(
+                    onClick = { if (!isStreaming) onSendMessage(prompt) },
+                    shape = RoundedCornerShape(999.dp),
+                    color = tokens.cardElevated,
+                    border = cardBorder
+                ) {
+                    Text(
+                        text = prompt,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.accentPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+            }
+        }
 
-        // Input Composer
+        HorizontalDivider(color = tokens.cardBorder.copy(alpha = 0.5f), thickness = 0.6.dp)
+
+        // Ergonomic Mobile Input Composer (48dp Send button)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(tokens.cardBackground)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -1314,17 +1537,17 @@ private fun AiCoachChatContent(
                 modifier = Modifier.weight(1f),
                 placeholder = {
                     Text(
-                        text = "Give feedback or ask your coach...",
+                        text = "Ask or adjust today's plan...",
                         style = MaterialTheme.typography.bodyMedium,
                         color = tokens.textMuted
                     )
                 },
                 maxLines = 3,
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(24.dp),
                 textStyle = MaterialTheme.typography.bodyMedium.copy(color = tokens.textPrimary),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = tokens.accentPrimary,
-                    unfocusedBorderColor = tokens.cardBorder,
+                    unfocusedBorderColor = Color.Transparent,
                     focusedContainerColor = tokens.cardElevated,
                     unfocusedContainerColor = tokens.cardElevated
                 ),
@@ -1352,7 +1575,7 @@ private fun AiCoachChatContent(
                 } else {
                     tokens.cardElevated
                 },
-                modifier = Modifier.size(46.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     if (isStreaming) {
@@ -1380,7 +1603,10 @@ private fun AiCoachChatContent(
 }
 
 @Composable
-private fun ChatMessageBubble(message: AiChatMessage) {
+private fun ChatMessageBubble(
+    message: AiChatMessage,
+    cardBorder: BorderStroke?
+) {
     val tokens = LocalVitalDeckTokens.current
     val isUser = message.role == AiChatRole.USER
 
@@ -1389,24 +1615,24 @@ private fun ChatMessageBubble(message: AiChatMessage) {
         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
     ) {
         Surface(
-            modifier = Modifier.widthIn(max = 310.dp),
+            modifier = Modifier.widthIn(max = 330.dp),
             shape = RoundedCornerShape(
-                topStart = 16.dp,
-                topEnd = 16.dp,
-                bottomStart = if (isUser) 16.dp else 4.dp,
-                bottomEnd = if (isUser) 4.dp else 16.dp
+                topStart = 18.dp,
+                topEnd = 18.dp,
+                bottomStart = if (isUser) 18.dp else 6.dp,
+                bottomEnd = if (isUser) 6.dp else 18.dp
             ),
             color = if (isUser) tokens.accentPrimary else tokens.cardBackground,
-            border = if (isUser) null else BorderStroke(1.dp, tokens.cardBorder)
+            border = if (isUser) null else cardBorder
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (!isUser) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AutoAwesome,
@@ -1418,15 +1644,50 @@ private fun ChatMessageBubble(message: AiChatMessage) {
                             text = if (message.isStreaming) "AI Coach • Thinking..." else "AI Coach",
                             style = MaterialTheme.typography.labelSmall,
                             color = tokens.accentPrimary,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
 
+                if (isUser || message.text.isBlank()) {
+                    Text(
+                        text = message.text.ifBlank { "Analyzing your biometrics on-device..." },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (isUser) MaterialTheme.colorScheme.onPrimary else tokens.textSecondary
+                    )
+                } else {
+                    FormattedAssistantMessage(text = message.text)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FormattedAssistantMessage(text: String) {
+    val tokens = LocalVitalDeckTokens.current
+    val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        lines.forEach { line ->
+            val isBullet = line.startsWith("•") || line.startsWith("- ") || line.startsWith("* ")
+            if (isBullet) {
+                val clean = line.trimStart('•', '-', '*').trim()
+                val parsed = FormatUtils.splitDigestibleTakeaways(clean, maxItems = 1).firstOrNull()
+                if (parsed != null) {
+                    DigestibleBulletRow(takeaway = parsed, accent = tokens.accentPrimary)
+                }
+            } else {
+                val cleanLine = line.replace("**", "")
+                val isSectionHeader = cleanLine.endsWith(":") && cleanLine.length <= 42
                 Text(
-                    text = message.text.ifBlank { "Analyzing your biometrics on-device..." },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (isUser) MaterialTheme.colorScheme.onPrimary else tokens.textPrimary
+                    text = cleanLine,
+                    style = if (isSectionHeader) {
+                        MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                    } else {
+                        MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp)
+                    },
+                    color = tokens.textPrimary
                 )
             }
         }
@@ -1441,11 +1702,10 @@ private fun RemovableMemoryChip(
 ) {
     Surface(
         shape = RoundedCornerShape(999.dp),
-        color = accent.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))
+        color = accent.copy(alpha = 0.14f)
     ) {
         Row(
-            modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -1453,7 +1713,7 @@ private fun RemovableMemoryChip(
                 text = text,
                 style = MaterialTheme.typography.labelSmall,
                 color = accent,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
