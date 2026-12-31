@@ -42,6 +42,8 @@ import androidx.work.workDataOf
 import com.vitaldeck.app.MainActivity
 import com.vitaldeck.app.domain.model.HistorySyncState
 import com.vitaldeck.app.domain.model.HistorySyncStatus
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
@@ -116,6 +118,8 @@ class HealthConnectHistorySyncWorker(
                 )
             }
             Result.success()
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (se: SecurityException) {
             // Can happen if OS transitions app to background mid-sync without READ_HEALTH_DATA_IN_BACKGROUND
             val arch = AndroidHistoryArchiveRepository.getArchive(applicationContext)
@@ -145,6 +149,29 @@ class HealthConnectHistorySyncWorker(
                 )
             )
             if (runAttemptCount < 2) Result.retry() else Result.success()
+        } finally {
+            // Hard safeguard: never leave the UI stuck in IMPORTING or SYNCING_DELTA if cancelled or stopped!
+            val currentStatus = AndroidHistoryArchiveRepository.statusFlow(applicationContext).value
+            if (currentStatus.isBusy) {
+                val arch = AndroidHistoryArchiveRepository.getArchive(applicationContext)
+                val totalDays = arch.daysWithData
+                val span = arch.dateSpanLabel
+                AndroidHistoryArchiveRepository.updateStatus(
+                    HistorySyncStatus(
+                        state = if (totalDays > 0) HistorySyncState.SYNCED else HistorySyncState.IDLE,
+                        progressPercent = if (totalDays > 0) 100 else 0,
+                        daysImported = totalDays,
+                        dateSpanLabel = span,
+                        lastSyncedEpochMillis = arch.lastIncrementalSyncEpochMillis ?: arch.lastFullImportEpochMillis,
+                        backgroundSyncEnabled = hasBgPerm,
+                        statusDetail = when {
+                            totalDays > 0 && span.isNotBlank() -> "$totalDays days archived ($span)"
+                            totalDays > 0 -> "$totalDays days archived locally"
+                            else -> ""
+                        }
+                    )
+                )
+            }
         }
     }
 
@@ -167,7 +194,7 @@ class HealthConnectHistorySyncWorker(
         }
 
         // Capture a ChangesToken BEFORE scanning so no record arriving mid-import is ever missed!
-        val initialToken = obtainChangesToken(client, grantedOnly = true)
+        val initialToken = withTimeoutOrNull(10_000L) { obtainChangesToken(client, grantedOnly = true) }
 
         val maxLookbackDays = if (hasHistoryPerm) 365L * 10L else 30L
         val earliestLimit = today.minusDays(maxLookbackDays).let { candidate ->
@@ -190,6 +217,7 @@ class HealthConnectHistorySyncWorker(
         var latestArchive = AndroidHistoryArchiveRepository.getArchive(applicationContext)
 
         for ((index, range) in chunks.withIndex()) {
+            if (isStopped) break
             val (chunkStart, chunkEnd) = range
             val pct = (((index).toFloat() / chunks.size.coerceAtLeast(1)) * 100f).toInt().coerceIn(5, 95)
             val yearRangeLabel = if (chunkStart.year == chunkEnd.year) {
@@ -221,7 +249,9 @@ class HealthConnectHistorySyncWorker(
                 )
             }
 
-            val chunkMap = dataSource.importDateRangeDays(client, chunkStart, chunkEnd)
+            val chunkMap = withTimeoutOrNull(45_000L) {
+                dataSource.importDateRangeDays(client, chunkStart, chunkEnd)
+            }.orEmpty()
             val activeInChunk = chunkMap.values.count { it.hasAnyData() }
 
             if (activeInChunk == 0) {
@@ -284,23 +314,14 @@ class HealthConnectHistorySyncWorker(
         AndroidHistoryArchiveRepository.updateStatus(
             HistorySyncStatus(
                 state = HistorySyncState.SYNCING_DELTA,
-                progressPercent = 50,
+                progressPercent = 15,
                 daysImported = currentArchive.daysWithData,
                 dateSpanLabel = currentArchive.dateSpanLabel,
                 lastSyncedEpochMillis = currentArchive.lastIncrementalSyncEpochMillis,
                 backgroundSyncEnabled = hasBgPerm,
-                statusDetail = "Syncing latest Health Connect changes..."
+                statusDetail = "Checking recent Health Connect changes..."
             )
         )
-        if (!isPeriodic) {
-            promoteOrUpdateForeground(
-                title = "Syncing Health Connect",
-                detail = "Updating recent changes...",
-                progressPct = 50,
-                indeterminate = true,
-                promote = true
-            )
-        }
 
         val savedToken = currentArchive.changesToken
         val datesToRefresh = mutableSetOf<LocalDate>()
@@ -310,8 +331,10 @@ class HealthConnectHistorySyncWorker(
         if (!savedToken.isNullOrBlank()) {
             var tokenCursor: String = savedToken
             var pages = 0
-            while (pages < 25) {
-                val response = runCatching { client.getChanges(tokenCursor) }.getOrNull()
+            while (pages < 10 && !isStopped) {
+                val response = withTimeoutOrNull(12_000L) {
+                    runCatching { client.getChanges(tokenCursor) }.getOrNull()
+                }
                 if (response == null || response.changesTokenExpired) {
                     tokenExpired = true
                     break
@@ -365,6 +388,10 @@ class HealthConnectHistorySyncWorker(
                 pages++
                 if (!response.hasMore) break
             }
+            if (pages >= 10) {
+                // If huge backlog of change events accumulated, fast-forward token and refresh recent 14 days
+                tokenExpired = true
+            }
         }
 
         // Always keep today & yesterday fresh; if token expired, refresh the last 14 days cleanly.
@@ -374,19 +401,20 @@ class HealthConnectHistorySyncWorker(
             for (d in 0L..13L) {
                 datesToRefresh.add(today.minusDays(d))
             }
-            nextToken = obtainChangesToken(client, grantedOnly = true)
+            nextToken = withTimeoutOrNull(10_000L) { obtainChangesToken(client, grantedOnly = true) }
         }
 
-        // Coalesce affected dates into contiguous spans (at most 30 days per batch) for minimal IPC
-        val sortedDates = datesToRefresh.filter { !it.isAfter(today) }.sorted()
+        // Keep incremental sync snappy: focus on changed dates within the last 60 days (Full Re-Import handles deep history)
+        val deltaFloor = today.minusDays(60)
+        val sortedDates = datesToRefresh.filter { !it.isAfter(today) && !it.isBefore(deltaFloor) }.sorted()
         val updatedDays = mutableMapOf<String, com.vitaldeck.app.domain.model.ArchivedDayMetrics>()
-        if (sortedDates.isNotEmpty()) {
+        if (sortedDates.isNotEmpty() && !isStopped) {
             var spanStart = sortedDates.first()
             var spanEnd = spanStart
             val spans = mutableListOf<Pair<LocalDate, LocalDate>>()
             for (d in sortedDates.drop(1)) {
                 if (!d.isAfter(spanEnd.plusDays(3)) &&
-                    java.time.temporal.ChronoUnit.DAYS.between(spanStart, d) <= 45
+                    java.time.temporal.ChronoUnit.DAYS.between(spanStart, d) <= 30
                 ) {
                     spanEnd = d
                 } else {
@@ -397,8 +425,24 @@ class HealthConnectHistorySyncWorker(
             }
             spans.add(spanStart to spanEnd)
 
-            for ((s, e) in spans) {
-                updatedDays.putAll(dataSource.importDateRangeDays(client, s, e))
+            spans.forEachIndexed { idx, (s, e) ->
+                if (isStopped) return@forEachIndexed
+                val pct = 35 + (((idx + 1).toFloat() / spans.size.coerceAtLeast(1)) * 55f).toInt().coerceIn(5, 60)
+                AndroidHistoryArchiveRepository.updateStatus(
+                    HistorySyncStatus(
+                        state = HistorySyncState.SYNCING_DELTA,
+                        progressPercent = pct,
+                        daysImported = currentArchive.daysWithData,
+                        dateSpanLabel = currentArchive.dateSpanLabel,
+                        lastSyncedEpochMillis = currentArchive.lastIncrementalSyncEpochMillis,
+                        backgroundSyncEnabled = hasBgPerm,
+                        statusDetail = "Updating ${sortedDates.size} recent days..."
+                    )
+                )
+                val imported = withTimeoutOrNull(25_000L) {
+                    dataSource.importDateRangeDays(client, s, e)
+                }.orEmpty()
+                updatedDays.putAll(imported)
             }
         }
 
@@ -477,17 +521,15 @@ class HealthConnectHistorySyncWorker(
     ) {
         val fgInfo = createForegroundInfo(title, detail, progressPct, indeterminate)
         if (promote) {
-            runCatching { setForeground(fgInfo) }
-        } else {
-            val updatedViaForeground = runCatching {
-                setForeground(fgInfo)
-                true
-            }.getOrDefault(false)
-            if (!updatedViaForeground && canPostNotifications()) {
-                runCatching {
-                    NotificationManagerCompat.from(applicationContext)
-                        .notify(NOTIFICATION_ID_PROGRESS, fgInfo.notification)
-                }
+            // Bounded timeout ensures foreground promotion can NEVER deadlock the worker on Android 14/15
+            withTimeoutOrNull(2_500L) {
+                runCatching { setForeground(fgInfo) }
+            }
+        } else if (canPostNotifications()) {
+            // Subsequent progress ticks update the active notification directly without suspending on WorkManager IPC
+            runCatching {
+                NotificationManagerCompat.from(applicationContext)
+                    .notify(NOTIFICATION_ID_PROGRESS, fgInfo.notification)
             }
         }
     }

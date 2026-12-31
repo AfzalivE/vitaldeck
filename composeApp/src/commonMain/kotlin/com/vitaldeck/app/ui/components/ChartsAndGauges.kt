@@ -310,15 +310,27 @@ fun BarTrendChart(
         }
 
         Spacer(Modifier.height(4.dp))
+        val axisLabels = if (points.size <= 7) {
+            points.map { it.label.take(3) }
+        } else {
+            val tickCount = 5
+            val step = (points.lastIndex.toFloat() / (tickCount - 1)).coerceAtLeast(1f)
+            (0 until tickCount).map { slot ->
+                val idx = (slot * step).toInt().coerceIn(0, points.lastIndex)
+                points[idx].label.take(3)
+            }.distinct()
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            points.forEach { pt ->
+            axisLabels.forEach { lbl ->
                 Text(
-                    text = pt.label.take(3),
+                    text = lbl,
                     style = MaterialTheme.typography.labelSmall,
-                    color = tokens.textMuted
+                    color = tokens.textMuted,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }

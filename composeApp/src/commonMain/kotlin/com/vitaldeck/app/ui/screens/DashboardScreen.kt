@@ -63,6 +63,7 @@ import com.vitaldeck.app.domain.model.DashboardWidget
 import com.vitaldeck.app.domain.model.DerivedInsights
 import com.vitaldeck.app.domain.model.GadgetbridgeStatus
 import com.vitaldeck.app.domain.model.HealthPermissionState
+import com.vitaldeck.app.domain.model.HistorySyncState
 import com.vitaldeck.app.domain.model.HistorySyncStatus
 import com.vitaldeck.app.domain.model.VisualPreset
 import com.vitaldeck.app.domain.model.WidgetType
@@ -290,8 +291,8 @@ fun DashboardScreen(
             )
         }
 
-        // Live Background History Archive progress pill (visible only while importing, auto-hides when done)
-        if (isLiveSource && !uiState.isEditMode && historySyncStatus.isBusy) {
+        // Live Background History Archive progress pill (shown during multi-year import, auto-hides when done)
+        if (isLiveSource && !uiState.isEditMode && historySyncStatus.state == HistorySyncState.IMPORTING) {
             Surface(
                 onClick = onOpenSettings,
                 modifier = Modifier
