@@ -1,6 +1,18 @@
 package com.vitaldeck.app.data
 
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.HealthConnectFeatures
 import androidx.health.connect.client.changes.DeletionChange
@@ -20,11 +32,14 @@ import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.vitaldeck.app.MainActivity
 import com.vitaldeck.app.domain.model.HistorySyncState
 import com.vitaldeck.app.domain.model.HistorySyncStatus
 import java.time.LocalDate
@@ -87,7 +102,8 @@ class HealthConnectHistorySyncWorker(
                     dataSource = dataSource,
                     today = today,
                     hasHistoryPerm = hasHistoryPerm,
-                    hasBgPerm = hasBgPerm
+                    hasBgPerm = hasBgPerm,
+                    isPeriodic = isPeriodic
                 )
             } else {
                 runIncrementalDeltaSync(
@@ -95,7 +111,8 @@ class HealthConnectHistorySyncWorker(
                     dataSource = dataSource,
                     today = today,
                     zone = zone,
-                    hasBgPerm = hasBgPerm
+                    hasBgPerm = hasBgPerm,
+                    isPeriodic = isPeriodic
                 )
             }
             Result.success()
@@ -136,8 +153,19 @@ class HealthConnectHistorySyncWorker(
         dataSource: AndroidHealthConnectDataSource,
         today: LocalDate,
         hasHistoryPerm: Boolean,
-        hasBgPerm: Boolean
+        hasBgPerm: Boolean,
+        isPeriodic: Boolean
     ) {
+        if (!isPeriodic) {
+            promoteOrUpdateForeground(
+                title = "Importing Health History",
+                detail = "Scanning Health Connect archive...",
+                progressPct = 5,
+                indeterminate = true,
+                promote = true
+            )
+        }
+
         // Capture a ChangesToken BEFORE scanning so no record arriving mid-import is ever missed!
         val initialToken = obtainChangesToken(client, grantedOnly = true)
 
@@ -164,6 +192,14 @@ class HealthConnectHistorySyncWorker(
         for ((index, range) in chunks.withIndex()) {
             val (chunkStart, chunkEnd) = range
             val pct = (((index).toFloat() / chunks.size.coerceAtLeast(1)) * 100f).toInt().coerceIn(5, 95)
+            val yearRangeLabel = if (chunkStart.year == chunkEnd.year) {
+                "${chunkStart.year}"
+            } else {
+                "${chunkStart.year} – ${chunkEnd.year}"
+            }
+            val daysSuffix = if (latestArchive.daysWithData > 0) " • ${latestArchive.daysWithData}d archived" else ""
+            val detailText = "Importing $yearRangeLabel$daysSuffix"
+
             AndroidHistoryArchiveRepository.updateStatus(
                 HistorySyncStatus(
                     state = HistorySyncState.IMPORTING,
@@ -172,9 +208,18 @@ class HealthConnectHistorySyncWorker(
                     dateSpanLabel = latestArchive.dateSpanLabel,
                     lastSyncedEpochMillis = latestArchive.lastIncrementalSyncEpochMillis,
                     backgroundSyncEnabled = hasBgPerm,
-                    statusDetail = "Importing ${chunkStart.year} – ${chunkEnd.year} in background..."
+                    statusDetail = detailText
                 )
             )
+            if (!isPeriodic) {
+                promoteOrUpdateForeground(
+                    title = "Importing Health History ($pct%)",
+                    detail = detailText,
+                    progressPct = pct,
+                    indeterminate = false,
+                    promote = false
+                )
+            }
 
             val chunkMap = dataSource.importDateRangeDays(client, chunkStart, chunkEnd)
             val activeInChunk = chunkMap.values.count { it.hasAnyData() }
@@ -206,6 +251,11 @@ class HealthConnectHistorySyncWorker(
 
         val totalDays = finalArchive.daysWithData
         val span = finalArchive.dateSpanLabel
+        val doneDetail = when {
+            totalDays > 0 && span.isNotBlank() -> "$totalDays days archived ($span)"
+            totalDays > 0 -> "$totalDays days archived locally"
+            else -> "Archive ready — waiting for Health Connect records"
+        }
         AndroidHistoryArchiveRepository.updateStatus(
             HistorySyncStatus(
                 state = HistorySyncState.SYNCED,
@@ -214,13 +264,12 @@ class HealthConnectHistorySyncWorker(
                 dateSpanLabel = span,
                 lastSyncedEpochMillis = finalArchive.lastIncrementalSyncEpochMillis,
                 backgroundSyncEnabled = hasBgPerm,
-                statusDetail = when {
-                    totalDays > 0 && span.isNotBlank() -> "$totalDays days archived ($span)"
-                    totalDays > 0 -> "$totalDays days archived locally"
-                    else -> "Archive ready — waiting for Health Connect records"
-                }
+                statusDetail = doneDetail
             )
         )
+        if (!isPeriodic && totalDays > 0) {
+            postCompletionNotification(doneDetail)
+        }
     }
 
     private suspend fun runIncrementalDeltaSync(
@@ -228,7 +277,8 @@ class HealthConnectHistorySyncWorker(
         dataSource: AndroidHealthConnectDataSource,
         today: LocalDate,
         zone: ZoneId,
-        hasBgPerm: Boolean
+        hasBgPerm: Boolean,
+        isPeriodic: Boolean
     ) {
         val currentArchive = AndroidHistoryArchiveRepository.getArchive(applicationContext)
         AndroidHistoryArchiveRepository.updateStatus(
@@ -242,6 +292,15 @@ class HealthConnectHistorySyncWorker(
                 statusDetail = "Syncing latest Health Connect changes..."
             )
         )
+        if (!isPeriodic) {
+            promoteOrUpdateForeground(
+                title = "Syncing Health Connect",
+                detail = "Updating recent changes...",
+                progressPct = 50,
+                indeterminate = true,
+                promote = true
+            )
+        }
 
         val savedToken = currentArchive.changesToken
         val datesToRefresh = mutableSetOf<LocalDate>()
@@ -402,14 +461,148 @@ class HealthConnectHistorySyncWorker(
         client.features.getFeatureStatus(feature) == HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
     }.getOrDefault(false)
 
+    override suspend fun getForegroundInfo(): ForegroundInfo = createForegroundInfo(
+        title = "Importing Health History",
+        detail = "Preparing Health Connect archive...",
+        progressPct = 0,
+        indeterminate = true
+    )
+
+    private suspend fun promoteOrUpdateForeground(
+        title: String,
+        detail: String,
+        progressPct: Int,
+        indeterminate: Boolean,
+        promote: Boolean
+    ) {
+        val fgInfo = createForegroundInfo(title, detail, progressPct, indeterminate)
+        if (promote) {
+            runCatching { setForeground(fgInfo) }
+        } else {
+            val updatedViaForeground = runCatching {
+                setForeground(fgInfo)
+                true
+            }.getOrDefault(false)
+            if (!updatedViaForeground && canPostNotifications()) {
+                runCatching {
+                    NotificationManagerCompat.from(applicationContext)
+                        .notify(NOTIFICATION_ID_PROGRESS, fgInfo.notification)
+                }
+            }
+        }
+    }
+
+    private fun createForegroundInfo(
+        title: String,
+        detail: String,
+        progressPct: Int,
+        indeterminate: Boolean
+    ): ForegroundInfo {
+        ensureNotificationChannel()
+        val notification = buildSyncNotification(title, detail, progressPct, indeterminate)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ForegroundInfo(
+                NOTIFICATION_ID_PROGRESS,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            )
+        } else {
+            ForegroundInfo(NOTIFICATION_ID_PROGRESS, notification)
+        }
+    }
+
+    private fun buildSyncNotification(
+        title: String,
+        detail: String,
+        progressPct: Int,
+        indeterminate: Boolean
+    ): Notification {
+        val launchIntent = Intent(applicationContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            applicationContext,
+            101,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setContentTitle(title)
+            .setContentText(detail)
+            .setProgress(100, progressPct.coerceIn(0, 100), indeterminate)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(pendingIntent)
+            .build()
+    }
+
+    private fun postCompletionNotification(summaryText: String) {
+        if (!canPostNotifications()) return
+        ensureNotificationChannel()
+        val launchIntent = Intent(applicationContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            applicationContext,
+            102,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
+            .setContentTitle("Health History Archived")
+            .setContentText(summaryText)
+            .setAutoCancel(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(pendingIntent)
+            .build()
+        runCatching {
+            NotificationManagerCompat.from(applicationContext)
+                .notify(NOTIFICATION_ID_DONE, notification)
+        }
+    }
+
+    private fun canPostNotifications(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            applicationContext,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun ensureNotificationChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            ?: return
+        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "Health History Sync",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Shows progress while importing your Health Connect history archive in the background."
+            setShowBadge(false)
+        }
+        manager.createNotificationChannel(channel)
+    }
+
     companion object {
         private const val WORK_IMMEDIATE_IMPORT = "vitaldeck_hc_history_import"
         private const val WORK_PERIODIC_SYNC = "vitaldeck_hc_history_periodic_sync"
         private const val KEY_FORCE_FULL = "hc_force_full_backfill"
         private const val KEY_IS_PERIODIC = "hc_is_periodic"
+        private const val CHANNEL_ID = "vitaldeck_history_sync"
+        private const val NOTIFICATION_ID_PROGRESS = 4201
+        private const val NOTIFICATION_ID_DONE = 4202
 
         fun enqueueImmediateImport(context: Context, forceFullRescan: Boolean = false) {
             val request = OneTimeWorkRequestBuilder<HealthConnectHistorySyncWorker>()
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                 .setInputData(
                     workDataOf(
                         KEY_FORCE_FULL to forceFullRescan,

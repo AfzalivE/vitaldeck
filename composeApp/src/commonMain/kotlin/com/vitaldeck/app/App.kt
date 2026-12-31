@@ -149,6 +149,7 @@ fun VitalDeckApp() {
                     uiState = uiState,
                     gadgetbridgeStatus = gadgetbridgeStatus,
                     aiEngineStatus = aiEngineStatus,
+                    historySyncStatus = historySyncStatus,
                     onSelectTab = stateHolder::selectTab,
                     onToggleEditMode = { stateHolder.toggleEditMode() },
                     onRefreshHealth = { stateHolder.refreshHealthData(showStatusBanner = true) },
@@ -171,6 +172,7 @@ fun VitalDeckApp() {
                     onCycleWidgetSize = stateHolder::cycleWidgetSize,
                     onRemoveWidget = stateHolder::removeWidget,
                     onConnectHealth = stateHolder::requestHealthPermissions,
+                    onRequestFullHistory = stateHolder::requestFullHistoryPermission,
                     onDismissBanner = stateHolder::clearStatusMessage
                 )
 

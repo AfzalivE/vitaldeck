@@ -63,6 +63,7 @@ import com.vitaldeck.app.domain.model.DashboardWidget
 import com.vitaldeck.app.domain.model.DerivedInsights
 import com.vitaldeck.app.domain.model.GadgetbridgeStatus
 import com.vitaldeck.app.domain.model.HealthPermissionState
+import com.vitaldeck.app.domain.model.HistorySyncStatus
 import com.vitaldeck.app.domain.model.VisualPreset
 import com.vitaldeck.app.domain.model.WidgetType
 import com.vitaldeck.app.state.VitalDeckUiState
@@ -190,6 +191,7 @@ fun DashboardScreen(
     uiState: VitalDeckUiState,
     gadgetbridgeStatus: GadgetbridgeStatus,
     aiEngineStatus: AiEngineStatus = AiEngineStatus(),
+    historySyncStatus: HistorySyncStatus = HistorySyncStatus(),
     onSelectTab: (String) -> Unit,
     onToggleEditMode: () -> Unit,
     onRefreshHealth: () -> Unit,
@@ -206,6 +208,7 @@ fun DashboardScreen(
     onCycleWidgetSize: (String, String) -> Unit,
     onRemoveWidget: (String, String) -> Unit,
     onConnectHealth: () -> Unit,
+    onRequestFullHistory: () -> Unit = {},
     onDismissBanner: () -> Unit
 ) {
     val tokens = LocalVitalDeckTokens.current
@@ -285,6 +288,113 @@ fun DashboardScreen(
                 color = tokens.accentPrimary,
                 trackColor = tokens.cardElevated
             )
+        }
+
+        // Live Background History Archive progress pill (visible only while importing, auto-hides when done)
+        if (isLiveSource && !uiState.isEditMode && historySyncStatus.isBusy) {
+            Surface(
+                onClick = onOpenSettings,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 5.dp),
+                shape = RoundedCornerShape(14.dp),
+                color = tokens.cardElevated,
+                border = BorderStroke(1.dp, tokens.accentPrimary.copy(alpha = 0.28f))
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Sync,
+                                contentDescription = null,
+                                tint = tokens.accentPrimary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = historySyncStatus.statusDetail.ifBlank { "Importing Health Connect history..." },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = tokens.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "${historySyncStatus.progressPercent}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = tokens.accentPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { (historySyncStatus.progressPercent / 100f).coerceIn(0.05f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(999.dp)),
+                        color = tokens.accentPrimary,
+                        trackColor = tokens.accentPrimary.copy(alpha = 0.16f)
+                    )
+                }
+            }
+        } else if (isLiveSource &&
+            !uiState.isEditMode &&
+            (!uiState.hasFullHistoryAccess || !uiState.hasBackgroundSyncAccess)
+        ) {
+            val missingBoth = !uiState.hasFullHistoryAccess && !uiState.hasBackgroundSyncAccess
+            val promptLabel = when {
+                missingBoth -> "Allow past data & background history sync"
+                !uiState.hasFullHistoryAccess -> "Allow past data (>30 days) for All-Time history"
+                else -> "Allow background read for auto 6h history sync"
+            }
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 5.dp),
+                shape = RoundedCornerShape(14.dp),
+                color = tokens.accentPrimary.copy(alpha = 0.10f),
+                border = BorderStroke(1.dp, tokens.accentPrimary.copy(alpha = 0.28f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = promptLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = tokens.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        onClick = onRequestFullHistory,
+                        shape = RoundedCornerShape(999.dp),
+                        color = tokens.accentPrimary
+                    ) {
+                        Text(
+                            text = "Allow",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
         }
 
         // Status banner or Connect Health prompt
