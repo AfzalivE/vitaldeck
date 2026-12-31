@@ -49,12 +49,14 @@ fun SettingsAndSourcesContent(
     config: DashboardConfig,
     platform: HealthPlatform,
     permissionState: HealthPermissionState,
+    hasFullHistoryAccess: Boolean = true,
     onClose: () -> Unit,
     onApplyPreset: (VisualPreset, Boolean) -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
     onToggleCompactSpacing: (Boolean) -> Unit,
     onToggleDemoMode: (Boolean) -> Unit,
     onRequestHealthPermissions: () -> Unit,
+    onRequestFullHistory: () -> Unit = {},
     onOpenPlatformHealthSettings: () -> Unit,
     onReopenOnboarding: () -> Unit,
     onOpenGadgetbridgeHub: () -> Unit,
@@ -98,7 +100,10 @@ fun SettingsAndSourcesContent(
                         Text(
                             text = when {
                                 config.demoModeEnabled -> "Demo Mode enabled — displaying sample data"
-                                permissionState == HealthPermissionState.GRANTED -> "Connected — reading live metrics"
+                                permissionState == HealthPermissionState.GRANTED && hasFullHistoryAccess ->
+                                    "Connected — full multi-year history enabled"
+                                permissionState == HealthPermissionState.GRANTED ->
+                                    "Connected — tap below to unlock history older than 30 days"
                                 permissionState == HealthPermissionState.PARTIAL -> "Partially connected — grant remaining metrics"
                                 permissionState == HealthPermissionState.NOT_GRANTED -> "Not connected — tap below to grant read access"
                                 permissionState == HealthPermissionState.NEEDS_INSTALL -> "Health Connect needs installation or update"
@@ -122,6 +127,18 @@ fun SettingsAndSourcesContent(
                         border = BorderStroke(1.dp, tokens.cardBorder)
                     ) {
                         Text("Settings")
+                    }
+                }
+                if (!config.demoModeEnabled &&
+                    (permissionState == HealthPermissionState.GRANTED || permissionState == HealthPermissionState.PARTIAL) &&
+                    !hasFullHistoryAccess
+                ) {
+                    Button(
+                        onClick = onRequestFullHistory,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = tokens.accentPrimary)
+                    ) {
+                        Text("Unlock All-Time History (>30 days)")
                     }
                 }
                 Row(

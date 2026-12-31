@@ -24,6 +24,8 @@ interface HealthDataSource {
     val platform: HealthPlatform
     suspend fun getPermissionState(): HealthPermissionState
     suspend fun requestPermissions(): HealthPermissionState
+    suspend fun hasFullHistoryAccess(): Boolean = true
+    suspend fun requestFullHistoryPermission(): Boolean = true
     suspend fun readTodaySnapshot(): DailyHealthSnapshot?
     suspend fun readMetricHistory(
         metric: WidgetType,

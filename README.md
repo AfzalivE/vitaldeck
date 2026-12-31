@@ -2,7 +2,7 @@
 
 **VitalDeck** is a privacy-first, **Kotlin Multiplatform (Compose Multiplatform)** health dashboard that unifies **Android Health Connect**, **Apple HealthKit**, and **Gadgetbridge** wearable synchronization behind a deeply customizable multi-tab interface inspired by **Garmin Connect**, **Apple Health**, and **Google Health**.
 
-> **Download Android APK (2.8 MB, R8-optimized):** [VitalDeck-v1.2.1-alpha.apk](https://github.com/AfzalivE/vitaldeck/raw/main/releases/VitalDeck-v1.2.1-alpha.apk) (`minSdk 26` / Android 8.0+)
+> **Download Android APK (2.8 MB, R8-optimized):** [VitalDeck-v1.2.2-alpha.apk](https://github.com/AfzalivE/vitaldeck/raw/main/releases/VitalDeck-v1.2.2-alpha.apk) (`minSdk 26` / Android 8.0+)
 
 ## Screenshots
 
@@ -10,7 +10,7 @@
 | :---: | :---: | :---: |
 | ![Garmin Performance](docs/screenshots/01_garmin_performance_dark.png) | ![Apple Health Clean](docs/screenshots/02_apple_health_clean_light.png) | ![Google Health Focus](docs/screenshots/03_google_health_focus_dark.png) |
 
-| AI Coach Brief (Gemini Nano 4 Fast) | AI Coach Chat & Memory | Metric Detail (Day / Week / Month / Year) |
+| AI Coach Brief (Gemini Nano 4 Fast) | AI Coach Chat & Memory | Metric Detail (D / W / M / 6M / Y / All) |
 | :---: | :---: | :---: |
 | ![AI Coach Brief](docs/screenshots/08_ai_coach_brief.png) | ![AI Coach Chat](docs/screenshots/09_ai_coach_chat.png) | ![Metric Detail History](docs/screenshots/07_metric_detail_history.png) |
 
@@ -27,8 +27,8 @@
   - **Non-Obvious Cross-Metric Synthesis**: Detects Hidden Autonomic Strain (sleep vs HRV decoupling), Parasympathetic Supercompensation, REM Cycle Truncation, Slow-Wave Deficits, Acute-to-Chronic Workload Ratio (ACWR) spikes/sweet spots, Evening Sympathetic Spillover, and Cardio-Respiratory Drift — generating a concrete **"How to Take Today"** protocol plus a live **"How's the Day Going So Far?"** intraday check-in.
   - **Interactive Feedback & Persistent Coach Memory**: Multi-turn streaming chat that automatically captures soreness, schedule constraints, and goals (`Today:` / `Goal:` chips), lets you pick Coaching Tone (`Balanced` / `Performance` / `Recovery-First`), and regenerates Today's Brief on demand.
 
-- **Cross-Platform Health Telemetry**
-  - **Android (Health Connect SDK 1.1.0)**: Reads steps, active & total calories, distance, heart rate curves, resting HR, HRV (RMSSD), exact-second overlap-deduplicated sleep stages, SpO2, respiratory rate, VO2 Max, weight, body fat, hydration, and workouts — with Day-default clickable history, 1:1 Home-to-Day parity, and clean human-readable source attribution.
+- **Cross-Platform Health Telemetry & Full All-Time History**
+  - **Android (Health Connect SDK 1.1.0)**: Declares and requests `READ_HEALTH_DATA_HISTORY` to unlock complete multi-year history beyond the default 30-day limit, with full `pageToken` cursor pagination, native multi-year grouped aggregates (Steps, Active Calories, Heart Rate, Weight), 30-day HRV/RHR baselines, and `D / W / M / 6M / Y / All` drill-downs.
   - **iOS (Apple HealthKit)**: Native Kotlin/Native `platform.HealthKit` (`HKHealthStore`) bridge querying cumulative stats, quantity samples, sleep stages (`HKCategoryValueSleepAnalysis`), and `HKWorkout` sessions.
   - **On-Device Insights Engine**: Pure KMP scoring engine computing Garmin-style **Training Readiness** & **Body Battery**, Apple-style **Activity Rings**, and Google Health-style **Cardio Load** target zones locally with zero cloud servers.
   - **Opt-In Demo Mode**: Fresh installs guide you straight into connecting Health Connect / HealthKit without fake telemetry; Demo Mode can be toggled anytime from Settings.

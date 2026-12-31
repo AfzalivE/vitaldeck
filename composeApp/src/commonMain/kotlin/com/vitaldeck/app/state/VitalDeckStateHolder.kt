@@ -57,6 +57,7 @@ data class VitalDeckUiState(
     val isAiCoachOpen: Boolean = false,
     val isAiChatStreaming: Boolean = false,
     val permissionState: HealthPermissionState = HealthPermissionState.NOT_GRANTED,
+    val hasFullHistoryAccess: Boolean = true,
     val isRefreshing: Boolean = false,
     val isEditMode: Boolean = false,
     val statusMessage: String? = null,
@@ -211,11 +212,17 @@ class VitalDeckStateHolder(
                 updateConfig { it.copy(hasCompletedOnboarding = true, demoModeEnabled = false) }
                 _uiState.update { it.copy(onboardingOpenedFromSettings = false) }
             }
+            val hasFullHistory = if (connected) healthDataSource.hasFullHistoryAccess() else true
             _uiState.update {
                 it.copy(
                     permissionState = newState,
+                    hasFullHistoryAccess = hasFullHistory,
                     statusMessage = when (newState) {
-                        HealthPermissionState.GRANTED -> "Connected to ${healthDataSource.platform.displayName}"
+                        HealthPermissionState.GRANTED -> if (hasFullHistory) {
+                            "Connected to ${healthDataSource.platform.displayName} (full history)"
+                        } else {
+                            "Connected to ${healthDataSource.platform.displayName}"
+                        }
                         HealthPermissionState.PARTIAL -> "Connected to ${healthDataSource.platform.displayName} (partial access)"
                         HealthPermissionState.NEEDS_INSTALL -> "Install or update Health Connect to sync live data"
                         HealthPermissionState.UNAVAILABLE -> "${healthDataSource.platform.displayName} is unavailable on this device"
@@ -224,7 +231,37 @@ class VitalDeckStateHolder(
                 )
             }
             if (connected) {
+                historyCache.clear()
                 refreshHealthData(showStatusBanner = false)
+            }
+        }
+    }
+
+    fun requestFullHistoryPermission() {
+        scope.launch {
+            val granted = healthDataSource.requestFullHistoryPermission()
+            val perm = healthDataSource.getPermissionState()
+            historyCache.clear()
+            _uiState.update {
+                it.copy(
+                    permissionState = perm,
+                    hasFullHistoryAccess = granted,
+                    statusMessage = if (granted) {
+                        "Full multi-year ${healthDataSource.platform.displayName} history unlocked"
+                    } else {
+                        "Allow 'Read past data' in ${healthDataSource.platform.displayName} for history beyond 30 days"
+                    }
+                )
+            }
+            refreshHealthData(showStatusBanner = false, showProgressBar = false)
+            val currentMetric = _uiState.value.selectedMetric
+            if (currentMetric != null) {
+                loadMetricHistory(
+                    metric = currentMetric,
+                    range = _uiState.value.historyRange,
+                    offset = _uiState.value.historyOffset,
+                    showSpinner = true
+                )
             }
         }
     }
@@ -280,6 +317,11 @@ class VitalDeckStateHolder(
             }
             refreshCounter++
             val perm = healthDataSource.getPermissionState()
+            val fullHistory = if (perm == HealthPermissionState.GRANTED || perm == HealthPermissionState.PARTIAL) {
+                healthDataSource.hasFullHistoryAccess()
+            } else {
+                true
+            }
 
             val finalSnapshot = if (_uiState.value.config.demoModeEnabled) {
                 SampleHealthDataProvider.createDemoSnapshot(healthDataSource.platform, refreshCounter)
@@ -348,6 +390,7 @@ class VitalDeckStateHolder(
                 }
                 current.copy(
                     permissionState = perm,
+                    hasFullHistoryAccess = fullHistory,
                     snapshot = finalSnapshot,
                     insights = computedInsights,
                     patternReport = computedReport,

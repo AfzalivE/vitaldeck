@@ -34,10 +34,10 @@ class PermissionsRationaleActivity : ComponentActivity() {
                             style = MaterialTheme.typography.headlineSmall
                         )
                         Text(
-                            text = "VitalDeck reads your Health Connect metrics (steps, heart rate, HRV, " +
-                                "sleep stages, blood oxygen, respiratory rate, workouts, body metrics, and hydration) " +
-                                "solely to render your personalized dashboard and compute on-device readiness, " +
-                                "Body Battery, and Cardio Load insights.",
+                            text = "VitalDeck reads your Health Connect metrics and full historical records " +
+                                "(steps, heart rate, HRV, sleep stages, blood oxygen, respiratory rate, workouts, " +
+                                "body metrics, and hydration — including history beyond 30 days) solely to render " +
+                                "your personalized dashboard, multi-year trends, and on-device AI Coach insights.",
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Text(

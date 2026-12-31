@@ -143,7 +143,8 @@ enum class HistoryRange(val shortLabel: String, val fullLabel: String) {
     WEEK("W", "Week"),
     MONTH("M", "Month"),
     SIX_MONTHS("6M", "6 Months"),
-    YEAR("Y", "Year")
+    YEAR("Y", "Year"),
+    ALL("All", "All Time")
 }
 
 @Serializable

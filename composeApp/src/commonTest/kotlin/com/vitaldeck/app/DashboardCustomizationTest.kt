@@ -148,6 +148,9 @@ class DashboardCustomizationTest {
         holder.stepHistoryPeriod(5) // clamped at 0 (cannot go into the future)
         assertEquals(0, holder.uiState.value.historyOffset)
 
+        holder.selectHistoryRange(HistoryRange.ALL)
+        assertEquals(HistoryRange.ALL, holder.uiState.value.historyRange)
+
         holder.closeMetricDetail()
         assertEquals(null, holder.uiState.value.selectedMetric)
     }

@@ -323,6 +323,23 @@ object SampleHealthDataProvider {
                     )
                 }
             }
+
+            com.vitaldeck.app.domain.model.HistoryRange.ALL -> {
+                val startYear = date.year - 4
+                val titleStr = "All Time ($startYear – ${date.year})"
+                val mult = if (meta.isCumulative) 365.0 else 1.0
+                titleStr to (startYear..date.year).map { yr ->
+                    val v = demoValue(yr * 17) * mult
+                    com.vitaldeck.app.domain.model.HistoryEntry(
+                        label = "'${(yr % 100).toString().padStart(2, '0')}",
+                        detailLabel = "$yr",
+                        value = v,
+                        formattedValue = meta.formatValue(v),
+                        subtitle = if (meta.isCumulative) "Yearly total" else "Yearly average",
+                        sourceApp = demoSource
+                    )
+                }
+            }
         }
 
         // Suppress unused warnings from local helper vals if any

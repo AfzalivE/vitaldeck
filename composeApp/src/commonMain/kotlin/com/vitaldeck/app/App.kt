@@ -189,6 +189,8 @@ fun VitalDeckApp() {
                             historyData = uiState.historyData,
                             isLoading = uiState.isHistoryLoading,
                             recentSleepSessions = uiState.snapshot.sleepSummary.recentSessions,
+                            hasFullHistoryAccess = uiState.hasFullHistoryAccess,
+                            onRequestFullHistory = stateHolder::requestFullHistoryPermission,
                             onBack = stateHolder::closeMetricDetail,
                             onSelectRange = stateHolder::selectHistoryRange,
                             onStepPeriod = stateHolder::stepHistoryPeriod,
@@ -277,12 +279,14 @@ fun VitalDeckApp() {
                         config = uiState.config,
                         platform = services.healthDataSource.platform,
                         permissionState = uiState.permissionState,
+                        hasFullHistoryAccess = uiState.hasFullHistoryAccess,
                         onClose = { popSheet() },
                         onApplyPreset = stateHolder::applyVisualPreset,
                         onSelectThemeMode = stateHolder::setThemeMode,
                         onToggleCompactSpacing = stateHolder::setCompactSpacing,
                         onToggleDemoMode = stateHolder::setDemoModeEnabled,
                         onRequestHealthPermissions = stateHolder::requestHealthPermissions,
+                        onRequestFullHistory = stateHolder::requestFullHistoryPermission,
                         onOpenPlatformHealthSettings = stateHolder::openPlatformHealthSettings,
                         onReopenOnboarding = {
                             sheetStack = emptyList()

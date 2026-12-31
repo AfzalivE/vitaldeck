@@ -61,6 +61,8 @@ fun MetricDetailScreen(
     historyData: MetricHistoryData?,
     isLoading: Boolean,
     recentSleepSessions: List<SleepSessionDetail> = emptyList(),
+    hasFullHistoryAccess: Boolean = true,
+    onRequestFullHistory: () -> Unit = {},
     onBack: () -> Unit,
     onSelectRange: (HistoryRange) -> Unit,
     onStepPeriod: (Int) -> Unit,
@@ -132,7 +134,7 @@ fun MetricDetailScreen(
                 }
             }
 
-            if (periodOffset < 0) {
+            if (periodOffset < 0 && range != HistoryRange.ALL) {
                 Surface(
                     onClick = onJumpToCurrent,
                     shape = RoundedCornerShape(999.dp),
@@ -150,7 +152,7 @@ fun MetricDetailScreen(
             }
         }
 
-        // Thumb-friendly Segmented Timeframe Selector: D | W | M | 6M | Y
+        // Thumb-friendly Segmented Timeframe Selector: D | W | M | 6M | Y | All
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -158,7 +160,7 @@ fun MetricDetailScreen(
                 .clip(RoundedCornerShape(16.dp))
                 .background(tokens.cardElevated)
                 .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             HistoryRange.entries.forEach { item ->
                 val selected = item == range
@@ -175,32 +177,81 @@ fun MetricDetailScreen(
                         text = item.shortLabel,
                         style = MaterialTheme.typography.labelMedium,
                         color = if (selected) MaterialTheme.colorScheme.onPrimary else tokens.textSecondary,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
                     )
                 }
             }
         }
 
-        // Period Navigator (< Previous | Period Title | Next >) with 40dp tonal circular touch targets
+        // 1-tap Full History (>30 days) unlock prompt when Health Connect history permission hasn't been granted yet
+        if (!isDemoMode && !hasFullHistoryAccess) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(14.dp),
+                color = accent.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.32f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Unlock All-Time History (>30 days)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = tokens.textPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Allow Health Connect past-data access to load older months & years.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.textSecondary
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        onClick = onRequestFullHistory,
+                        shape = RoundedCornerShape(999.dp),
+                        color = accent
+                    ) {
+                        Text(
+                            text = "Allow",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Period Navigator (< Previous | Period Title | Next >) — centered span header for All Time
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = if (range == HistoryRange.ALL) Arrangement.Center else Arrangement.SpaceBetween
         ) {
-            Surface(
-                onClick = { onStepPeriod(-1) },
-                shape = CircleShape,
-                color = tokens.cardElevated,
-                modifier = Modifier.size(40.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                        contentDescription = "Previous period",
-                        tint = tokens.textPrimary
-                    )
+            if (range != HistoryRange.ALL) {
+                Surface(
+                    onClick = { onStepPeriod(-1) },
+                    shape = CircleShape,
+                    color = tokens.cardElevated,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                            contentDescription = "Previous period",
+                            tint = tokens.textPrimary
+                        )
+                    }
                 }
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -211,24 +262,26 @@ fun MetricDetailScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = range.fullLabel,
+                    text = if (range == HistoryRange.ALL) "Multi-Year Health History" else range.fullLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = tokens.textMuted
                 )
             }
-            Surface(
-                onClick = { if (periodOffset < 0) onStepPeriod(1) },
-                enabled = periodOffset < 0,
-                shape = CircleShape,
-                color = if (periodOffset < 0) tokens.cardElevated else tokens.cardElevated.copy(alpha = 0.45f),
-                modifier = Modifier.size(40.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = "Next period",
-                        tint = if (periodOffset < 0) tokens.textPrimary else tokens.textMuted.copy(alpha = 0.35f)
-                    )
+            if (range != HistoryRange.ALL) {
+                Surface(
+                    onClick = { if (periodOffset < 0) onStepPeriod(1) },
+                    enabled = periodOffset < 0,
+                    shape = CircleShape,
+                    color = if (periodOffset < 0) tokens.cardElevated else tokens.cardElevated.copy(alpha = 0.45f),
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "Next period",
+                            tint = if (periodOffset < 0) tokens.textPrimary else tokens.textMuted.copy(alpha = 0.35f)
+                        )
+                    }
                 }
             }
         }

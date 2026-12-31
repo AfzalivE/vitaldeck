@@ -564,6 +564,17 @@ class IosHealthKitDataSource : HealthDataSource {
                 }
                 "${monthFmt.stringFromDate(list.first().start)} – ${monthFmt.stringFromDate(list.last().start)}" to list
             }
+
+            com.vitaldeck.app.domain.model.HistoryRange.ALL -> {
+                val yearFmt = NSDateFormatter().apply { dateFormat = "yyyy" }
+                val shortYearFmt = NSDateFormatter().apply { dateFormat = "''yy" }
+                val list = (4 downTo 0).map { offset ->
+                    val e = startOfToday.dateByAddingTimeInterval((1 - offset * 365.0) * 86400.0)
+                    val s = e.dateByAddingTimeInterval(-365.0 * 86400.0)
+                    Bucket(shortYearFmt.stringFromDate(s), yearFmt.stringFromDate(s), s, e)
+                }
+                "All Time (${yearFmt.stringFromDate(list.first().start)} – ${yearFmt.stringFromDate(list.last().start)})" to list
+            }
         }
 
         val bpmUnit = HKUnit.countUnit().unitDividedByUnit(HKUnit.minuteUnit())
