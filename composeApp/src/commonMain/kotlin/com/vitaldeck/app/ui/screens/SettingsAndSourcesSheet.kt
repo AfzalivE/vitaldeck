@@ -18,12 +18,14 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -36,10 +38,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.vitaldeck.app.domain.model.DashboardConfig
 import com.vitaldeck.app.domain.model.HealthPermissionState
 import com.vitaldeck.app.domain.model.HealthPlatform
+import com.vitaldeck.app.domain.model.HistorySyncStatus
 import com.vitaldeck.app.domain.model.ThemeMode
 import com.vitaldeck.app.domain.model.VisualPreset
 import com.vitaldeck.app.ui.theme.LocalVitalDeckTokens
@@ -50,6 +55,8 @@ fun SettingsAndSourcesContent(
     platform: HealthPlatform,
     permissionState: HealthPermissionState,
     hasFullHistoryAccess: Boolean = true,
+    hasBackgroundSyncAccess: Boolean = true,
+    historySyncStatus: HistorySyncStatus = HistorySyncStatus(),
     onClose: () -> Unit,
     onApplyPreset: (VisualPreset, Boolean) -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
@@ -57,6 +64,7 @@ fun SettingsAndSourcesContent(
     onToggleDemoMode: (Boolean) -> Unit,
     onRequestHealthPermissions: () -> Unit,
     onRequestFullHistory: () -> Unit = {},
+    onSyncHistoryNow: (Boolean) -> Unit = {},
     onOpenPlatformHealthSettings: () -> Unit,
     onReopenOnboarding: () -> Unit,
     onOpenGadgetbridgeHub: () -> Unit,
@@ -64,6 +72,8 @@ fun SettingsAndSourcesContent(
 ) {
     val tokens = LocalVitalDeckTokens.current
     var replaceTabsOnPreset by remember { mutableStateOf(true) }
+    val isConnected = permissionState == HealthPermissionState.GRANTED ||
+        permissionState == HealthPermissionState.PARTIAL
 
     Column(
         modifier = Modifier
@@ -100,8 +110,10 @@ fun SettingsAndSourcesContent(
                         Text(
                             text = when {
                                 config.demoModeEnabled -> "Demo Mode enabled — displaying sample data"
+                                permissionState == HealthPermissionState.GRANTED && hasFullHistoryAccess && hasBackgroundSyncAccess ->
+                                    "Connected — full history & automatic background sync active"
                                 permissionState == HealthPermissionState.GRANTED && hasFullHistoryAccess ->
-                                    "Connected — full multi-year history enabled"
+                                    "Connected — full history enabled (allow background sync below)"
                                 permissionState == HealthPermissionState.GRANTED ->
                                     "Connected — tap below to unlock history older than 30 days"
                                 permissionState == HealthPermissionState.PARTIAL -> "Partially connected — grant remaining metrics"
@@ -129,18 +141,104 @@ fun SettingsAndSourcesContent(
                         Text("Settings")
                     }
                 }
-                if (!config.demoModeEnabled &&
-                    (permissionState == HealthPermissionState.GRANTED || permissionState == HealthPermissionState.PARTIAL) &&
-                    !hasFullHistoryAccess
-                ) {
+                if (!config.demoModeEnabled && isConnected && (!hasFullHistoryAccess || !hasBackgroundSyncAccess)) {
                     Button(
                         onClick = onRequestFullHistory,
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(containerColor = tokens.accentPrimary)
                     ) {
-                        Text("Unlock All-Time History (>30 days)")
+                        Text(
+                            when {
+                                !hasFullHistoryAccess && !hasBackgroundSyncAccess -> "Allow Past Data & Background Sync"
+                                !hasFullHistoryAccess -> "Unlock All-Time History (>30 days)"
+                                else -> "Enable Background History Sync"
+                            }
+                        )
                     }
                 }
+
+                // On-device Background History Archive status & controls
+                if (!config.demoModeEnabled && isConnected) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = tokens.cardBackground,
+                        border = BorderStroke(0.8.dp, tokens.cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "On-Device History Archive",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = tokens.textPrimary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (historySyncStatus.isBusy) {
+                                        "${historySyncStatus.progressPercent}%"
+                                    } else if (hasBackgroundSyncAccess) {
+                                        "Auto 6h"
+                                    } else {
+                                        "Foreground"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.accentPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                text = when {
+                                    historySyncStatus.statusDetail.isNotBlank() -> historySyncStatus.statusDetail
+                                    historySyncStatus.daysImported > 0 && historySyncStatus.dateSpanLabel.isNotBlank() ->
+                                        "${historySyncStatus.daysImported} days cached (${historySyncStatus.dateSpanLabel}) for instant charts & AI trends"
+                                    historySyncStatus.daysImported > 0 ->
+                                        "${historySyncStatus.daysImported} days cached locally"
+                                    else -> "Imports multi-year history in the background for instant charts & AI baselines"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.textSecondary
+                            )
+                            if (historySyncStatus.isBusy) {
+                                LinearProgressIndicator(
+                                    progress = { (historySyncStatus.progressPercent / 100f).coerceIn(0.05f, 1f) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(5.dp)
+                                        .clip(RoundedCornerShape(999.dp)),
+                                    color = tokens.accentPrimary,
+                                    trackColor = tokens.accentPrimary.copy(alpha = 0.16f)
+                                )
+                            } else {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = { onSyncHistoryNow(false) },
+                                        modifier = Modifier.weight(1f),
+                                        border = BorderStroke(1.dp, tokens.cardBorder)
+                                    ) {
+                                        Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("Sync Changes")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onSyncHistoryNow(true) },
+                                        modifier = Modifier.weight(1f),
+                                        border = BorderStroke(1.dp, tokens.cardBorder)
+                                    ) {
+                                        Text("Full Re-Import")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,

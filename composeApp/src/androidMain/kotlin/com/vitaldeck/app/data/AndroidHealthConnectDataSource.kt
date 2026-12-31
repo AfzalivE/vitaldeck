@@ -29,11 +29,15 @@ import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
+import com.vitaldeck.app.domain.HistoryArchiveQueryEngine
+import com.vitaldeck.app.domain.model.ArchivedDayMetrics
 import com.vitaldeck.app.domain.model.DailyHealthSnapshot
 import com.vitaldeck.app.domain.model.HealthPermissionState
 import com.vitaldeck.app.domain.model.HealthPlatform
 import com.vitaldeck.app.domain.model.HistoryEntry
 import com.vitaldeck.app.domain.model.HistoryRange
+import com.vitaldeck.app.domain.model.HistorySyncStatus
+import com.vitaldeck.app.domain.model.LongTermTrendSummary
 import com.vitaldeck.app.domain.model.MetricHistoryData
 import com.vitaldeck.app.domain.model.SleepSessionDetail
 import com.vitaldeck.app.domain.model.SleepStageSegment
@@ -47,6 +51,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.Instant
@@ -213,17 +218,28 @@ class AndroidHealthConnectDataSource(
         }
     }
 
+    override val historySyncStatus: StateFlow<HistorySyncStatus>
+        get() = AndroidHistoryArchiveRepository.statusFlow(context)
+
     private fun isHistoryFeatureAvailable(client: HealthConnectClient): Boolean = runCatching {
         client.features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_HISTORY) ==
             HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
     }.getOrDefault(false)
 
+    private fun isBackgroundFeatureAvailable(client: HealthConnectClient): Boolean = runCatching {
+        client.features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND) ==
+            HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
+    }.getOrDefault(false)
+
     private fun requestedPermissionsFor(client: HealthConnectClient?): Set<String> {
-        return if (client != null && isHistoryFeatureAvailable(client)) {
-            REQUIRED_PERMISSIONS + HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY
-        } else {
-            REQUIRED_PERMISSIONS
+        val perms = REQUIRED_PERMISSIONS.toMutableSet()
+        if (client != null && isHistoryFeatureAvailable(client)) {
+            perms.add(HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY)
         }
+        if (client != null && isBackgroundFeatureAvailable(client)) {
+            perms.add(HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND)
+        }
+        return perms
     }
 
     override suspend fun hasFullHistoryAccess(): Boolean = withContext(Dispatchers.IO) {
@@ -235,18 +251,43 @@ class AndroidHealthConnectDataSource(
         }.getOrDefault(false)
     }
 
+    override suspend fun hasBackgroundSyncAccess(): Boolean = withContext(Dispatchers.IO) {
+        val client = getClientOrNull() ?: return@withContext true
+        if (!isBackgroundFeatureAvailable(client)) return@withContext true
+        runCatching {
+            val granted = client.permissionController.getGrantedPermissions()
+            HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND in granted
+        }.getOrDefault(false)
+    }
+
     override suspend fun requestFullHistoryPermission(): Boolean {
         val status = HealthConnectClient.getSdkStatus(context)
         if (status != HealthConnectClient.SDK_AVAILABLE) return false
         val client = getClientOrNull() ?: return false
-        if (!isHistoryFeatureAvailable(client)) return true
         val toRequest = requestedPermissionsFor(client)
         val granted = runCatching { permissionRequester(toRequest) }.getOrDefault(emptySet())
-        return if (HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY in granted) {
-            true
-        } else {
+        val historyOk = !isHistoryFeatureAvailable(client) ||
+            HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY in granted ||
             hasFullHistoryAccess()
+        if (historyOk) {
+            schedulePeriodicBackgroundSync()
+            triggerBackgroundHistoryImport(forceFullRescan = true)
         }
+        return historyOk
+    }
+
+    override fun triggerBackgroundHistoryImport(forceFullRescan: Boolean) {
+        HealthConnectHistorySyncWorker.enqueueImmediateImport(context, forceFullRescan)
+    }
+
+    override fun schedulePeriodicBackgroundSync() {
+        HealthConnectHistorySyncWorker.schedulePeriodicSync(context)
+    }
+
+    override suspend fun getLongTermTrendSummary(): LongTermTrendSummary? = withContext(Dispatchers.IO) {
+        val archive = AndroidHistoryArchiveRepository.getArchive(context)
+        val todayIso = LocalDate.now(ZoneId.systemDefault()).toString()
+        HistoryArchiveQueryEngine.computeLongTermSummary(archive, todayIso)
     }
 
     override suspend fun getPermissionState(): HealthPermissionState = withContext(Dispatchers.IO) {
@@ -278,11 +319,16 @@ class AndroidHealthConnectDataSource(
         }
         val toRequest = requestedPermissionsFor(getClientOrNull())
         val granted = runCatching { permissionRequester(toRequest) }.getOrDefault(emptySet())
-        return when {
+        val state = when {
             granted.containsAll(REQUIRED_PERMISSIONS) -> HealthPermissionState.GRANTED
             granted.any { it in REQUIRED_PERMISSIONS } -> HealthPermissionState.PARTIAL
             else -> getPermissionState()
         }
+        if (state == HealthPermissionState.GRANTED || state == HealthPermissionState.PARTIAL) {
+            schedulePeriodicBackgroundSync()
+            triggerBackgroundHistoryImport(forceFullRescan = false)
+        }
+        return state
     }
 
     override fun openPlatformHealthSettings() {
@@ -492,7 +538,7 @@ class AndroidHealthConnectDataSource(
                 }
             }
 
-            DailyHealthSnapshot(
+            val snapshot = DailyHealthSnapshot(
                 dateLabel = today.format(DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault())),
                 lastUpdatedEpochMillis = now.toEpochMilli(),
                 sourcePlatform = HealthPlatform.ANDROID_HEALTH_CONNECT,
@@ -528,6 +574,64 @@ class AndroidHealthConnectDataSource(
                 weeklyCardioLoad = weeklyCardio,
                 metricSources = metricSources
             )
+
+            // Keep today's bucket in the persistent archive instantly aligned with the live Home snapshot
+            val todayWorkouts = exercises.filter { !it.startTime.isBefore(startOfDay) }
+            val todayWorkoutMins = todayWorkouts.sumOf {
+                (Duration.between(it.startTime, it.endTime).seconds / 60.0).roundToInt().coerceAtLeast(1)
+            }
+            val todayWorkoutTitles = todayWorkouts
+                .map { it.title?.takeIf { t -> t.isNotBlank() } ?: mapExerciseType(it.exerciseType) }
+                .distinct()
+                .take(2)
+                .joinToString(" • ")
+            val hrAvgToday = if (allHrSamples.isNotEmpty()) {
+                allHrSamples.map { it.beatsPerMinute.toDouble() }.average()
+            } else {
+                0.0
+            }
+            val todaySources = buildMap<String, String> {
+                aggSourceLabel?.let {
+                    put("steps", it)
+                    put("cal", it)
+                }
+                hrSource?.let { put("hr", it) }
+                hrvSource?.let { put("hrv", it) }
+                sleepSummary.sourceApp?.let { put("sleep", it) }
+                spo2Source?.let { put("spo2", it) }
+                bodySource?.let { put("weight", it) }
+                workoutSource?.let { put("workout", it) }
+            }
+            runCatching {
+                AndroidHistoryArchiveRepository.upsertSingleDay(
+                    context = context,
+                    day = ArchivedDayMetrics(
+                        dateIso = today.toString(),
+                        steps = steps.toLong(),
+                        activeCaloriesKcal = activeCals.toDouble(),
+                        hrAvgBpm = hrAvgToday,
+                        hrMinBpm = minHr,
+                        hrMaxBpm = maxHr,
+                        restingHrBpm = restingHr,
+                        hrvAvgMs = latestHrv,
+                        hrvSamples = if (latestHrv > 0.0) 1 else 0,
+                        sleepAsleepMinutes = sleepSummary.totalMinutes,
+                        sleepDeepMinutes = sleepSummary.deepMinutes,
+                        sleepRemMinutes = sleepSummary.remMinutes,
+                        sleepEfficiencyPct = sleepSummary.efficiencyPercent,
+                        sleepBedtime = sleepSummary.bedtimeLabel.takeIf { it != "--" }.orEmpty(),
+                        sleepWake = sleepSummary.wakeLabel.takeIf { it != "--" }.orEmpty(),
+                        spo2AvgPct = spo2,
+                        weightKg = weightKg,
+                        workoutMinutes = todayWorkoutMins,
+                        workoutCount = todayWorkouts.size,
+                        workoutTitles = todayWorkoutTitles,
+                        sourceApps = todaySources
+                    )
+                )
+            }
+
+            snapshot
         }
     }
 
@@ -964,6 +1068,140 @@ class AndroidHealthConnectDataSource(
         else -> "Workout"
     }
 
+    /**
+     * Batch-imports a contiguous inclusive date range [startDate..endDateInclusive] from Health Connect
+     * into compact per-day [ArchivedDayMetrics] buckets for [HealthConnectHistorySyncWorker].
+     * Uses native AggregateGroupByPeriod for high-volume signals (Steps, Calories, HR, Weight)
+     * and paginated cursor reads for sparse signals (Sleep, HRV, RHR, SpO2, Workouts).
+     */
+    internal suspend fun importDateRangeDays(
+        client: HealthConnectClient,
+        startDate: LocalDate,
+        endDateInclusive: LocalDate
+    ): Map<String, ArchivedDayMetrics> = coroutineScope {
+        val zone = ZoneId.systemDefault()
+        val endDateExclusive = endDateInclusive.plusDays(1)
+        val startInstant = startDate.atStartOfDay(zone).toInstant()
+        val endInstant = endDateExclusive.atStartOfDay(zone).toInstant()
+        val overallFilter = TimeRangeFilter.between(startInstant, endInstant)
+        val sleepFilter = TimeRangeFilter.between(startInstant.minus(Duration.ofHours(16)), endInstant)
+
+        val stepsDef = async { fetchDailyStepsGrouped(client, startDate, endDateExclusive) }
+        val calDef = async { fetchDailyCaloriesGrouped(client, startDate, endDateExclusive) }
+        val hrDef = async {
+            fetchHeartRateGrouped(
+                client,
+                startDate.atStartOfDay(),
+                endDateExclusive.atStartOfDay(),
+                Period.ofDays(1)
+            )
+        }
+        val weightDef = async {
+            fetchWeightGrouped(
+                client,
+                startDate.atStartOfDay(),
+                endDateExclusive.atStartOfDay(),
+                Period.ofDays(1)
+            )
+        }
+        val rhrDef = async { safeReadRecords(client, RestingHeartRateRecord::class.java, overallFilter) }
+        val hrvDef = async { safeReadRecords(client, HeartRateVariabilityRmssdRecord::class.java, overallFilter) }
+        val sleepDef = async { safeReadRecords(client, SleepSessionRecord::class.java, sleepFilter) }
+        val spo2Def = async { safeReadRecords(client, OxygenSaturationRecord::class.java, overallFilter) }
+        val exerciseDef = async { safeReadRecords(client, ExerciseSessionRecord::class.java, overallFilter) }
+
+        val stepsByDay = stepsDef.await()
+        val calByDay = calDef.await()
+        val hrByDay = hrDef.await()
+        val weightByDay = weightDef.await()
+
+        val rhrByDay = rhrDef.await().groupBy { it.time.atZone(zone).toLocalDate() }
+        val hrvByDay = hrvDef.await().groupBy { it.time.atZone(zone).toLocalDate() }
+        val spo2ByDay = spo2Def.await().groupBy { it.time.atZone(zone).toLocalDate() }
+        val exerciseByDay = exerciseDef.await().groupBy { it.startTime.atZone(zone).toLocalDate() }
+
+        // Group sleep sessions by wake date and select primary overnight session per day
+        val sleepByDay = sleepDef.await()
+            .map { parseSingleSleepSession(it, zone) }
+            .groupBy { it.record.endTime.atZone(zone).toLocalDate() }
+            .mapValues { (_, list) ->
+                list.maxWith(
+                    compareBy<ParsedSleepSession> { it.detail.asleepMinutes }
+                        .thenBy { if (it.hasDetailedStages) 1 else 0 }
+                        .thenBy { it.record.endTime }
+                )
+            }
+
+        val result = LinkedHashMap<String, ArchivedDayMetrics>()
+        var cursor = startDate
+        while (!cursor.isAfter(endDateInclusive)) {
+            val stepPair = stepsByDay[cursor]
+            val calPair = calByDay[cursor]
+            val hrBucket = hrByDay[cursor]
+            val weightPair = weightByDay[cursor]
+            val rhrList = rhrByDay[cursor].orEmpty()
+            val hrvList = hrvByDay[cursor].orEmpty()
+            val sleepSession = sleepByDay[cursor]
+            val spo2List = spo2ByDay[cursor].orEmpty()
+            val exList = exerciseByDay[cursor].orEmpty()
+
+            val steps = stepPair?.first ?: 0L
+            val cal = calPair?.first ?: 0.0
+            val rhr = rhrList.map { it.beatsPerMinute.toDouble() }.takeIf { it.isNotEmpty() }?.average()?.roundToInt() ?: 0
+            val hrvVals = hrvList.map { it.heartRateVariabilityMillis }.filter { it > 0.0 }
+            val hrvAvg = if (hrvVals.isNotEmpty()) hrvVals.average() else 0.0
+            val spo2Avg = spo2List.map { it.percentage.value }.filter { it > 0.0 }.takeIf { it.isNotEmpty() }?.average() ?: 0.0
+            val workoutMins = exList.sumOf {
+                (Duration.between(it.startTime, it.endTime).seconds / 60.0).roundToInt().coerceAtLeast(1)
+            }
+            val workoutTitles = exList
+                .map { it.title?.takeIf { t -> t.isNotBlank() } ?: mapExerciseType(it.exerciseType) }
+                .distinct()
+                .take(2)
+                .joinToString(" • ")
+
+            val sources = buildMap<String, String> {
+                stepPair?.second?.let { put("steps", it) }
+                calPair?.second?.let { put("cal", it) }
+                hrBucket?.source?.let { put("hr", it) }
+                resolveOriginsLabel(hrvList.map { it.metadata.dataOrigin })?.let { put("hrv", it) }
+                sleepSession?.detail?.sourceApp?.let { put("sleep", it) }
+                resolveOriginsLabel(spo2List.map { it.metadata.dataOrigin })?.let { put("spo2", it) }
+                weightPair?.second?.let { put("weight", it) }
+                resolveOriginsLabel(exList.map { it.metadata.dataOrigin })?.let { put("workout", it) }
+            }
+
+            val dayMetrics = ArchivedDayMetrics(
+                dateIso = cursor.toString(),
+                steps = steps,
+                activeCaloriesKcal = cal,
+                hrAvgBpm = hrBucket?.avgBpm ?: 0.0,
+                hrMinBpm = hrBucket?.minBpm?.toInt() ?: 0,
+                hrMaxBpm = hrBucket?.maxBpm?.toInt() ?: 0,
+                restingHrBpm = rhr,
+                hrvAvgMs = hrvAvg,
+                hrvSamples = hrvVals.size,
+                sleepAsleepMinutes = sleepSession?.detail?.asleepMinutes ?: 0,
+                sleepDeepMinutes = sleepSession?.detail?.deepMinutes ?: 0,
+                sleepRemMinutes = sleepSession?.detail?.remMinutes ?: 0,
+                sleepEfficiencyPct = sleepSession?.detail?.efficiencyPercent ?: 0,
+                sleepBedtime = sleepSession?.detail?.bedtimeLabel?.takeIf { it != "--" }.orEmpty(),
+                sleepWake = sleepSession?.detail?.wakeLabel?.takeIf { it != "--" }.orEmpty(),
+                spo2AvgPct = spo2Avg,
+                weightKg = weightPair?.first,
+                workoutMinutes = workoutMins,
+                workoutCount = exList.size,
+                workoutTitles = workoutTitles,
+                sourceApps = sources
+            )
+            if (dayMetrics.hasAnyData()) {
+                result[dayMetrics.dateIso] = dayMetrics
+            }
+            cursor = cursor.plusDays(1)
+        }
+        result
+    }
+
     override suspend fun readMetricHistory(
         metric: WidgetType,
         range: HistoryRange,
@@ -971,6 +1209,25 @@ class AndroidHealthConnectDataSource(
     ): MetricHistoryData? = withContext(Dispatchers.IO) {
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
+
+        // Instant <2ms lookup from the persistent on-device archive for W / M / 6M / Y / All
+        // once the background importer has populated the archive (falls back transparently to live IPC otherwise).
+        if (range != HistoryRange.DAY) {
+            val archive = AndroidHistoryArchiveRepository.getArchive(context)
+            val archiveReady = archive.lastFullImportEpochMillis != null ||
+                (range == HistoryRange.WEEK && archive.daysWithData >= 7)
+            if (archiveReady && archive.dailyBuckets.isNotEmpty()) {
+                val cached = HistoryArchiveQueryEngine.queryHistory(
+                    archive = archive,
+                    metric = metric,
+                    range = range,
+                    periodOffset = periodOffset,
+                    todayIso = today.toString()
+                )
+                if (cached != null) return@withContext cached
+            }
+        }
+
         val dayFmt = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault())
         val shortDayRangeFmt = DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())
         val monthYearFmt = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())

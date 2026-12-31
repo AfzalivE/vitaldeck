@@ -5,6 +5,7 @@ import com.vitaldeck.app.domain.model.AiCoachMemory
 import com.vitaldeck.app.domain.model.DailyHealthSnapshot
 import com.vitaldeck.app.domain.model.DerivedInsights
 import com.vitaldeck.app.domain.model.HealthPatternReport
+import com.vitaldeck.app.domain.model.LongTermTrendSummary
 import com.vitaldeck.app.domain.model.PatternCategory
 import com.vitaldeck.app.domain.model.PatternSignal
 import com.vitaldeck.app.domain.model.SignalSeverity
@@ -18,8 +19,8 @@ import kotlin.math.roundToInt
 /**
  * Pure KMP cross-metric physiological pattern engine.
  * Extracts non-obvious correlations (autonomic decoupling, REM/Deep skew, ACWR spikes,
- * evening sympathetic spillover, cardio-respiratory drift) both to surface structured
- * signal cards AND to ground Gemini Nano 4 Fast in compact high-signal evidence.
+ * evening sympathetic spillover, cardio-respiratory drift, and 30d vs 90d HRV trajectory)
+ * both to surface structured signal cards AND to ground Gemini Nano 4 Fast in compact high-signal evidence.
  */
 object HealthPatternAnalyzer {
 
@@ -28,7 +29,8 @@ object HealthPatternAnalyzer {
     fun analyze(
         snapshot: DailyHealthSnapshot,
         insights: DerivedInsights,
-        memory: AiCoachMemory
+        memory: AiCoachMemory,
+        longTermSummary: LongTermTrendSummary? = null
     ): HealthPatternReport {
         val now = Clock.System.now().toEpochMilliseconds()
 
@@ -55,22 +57,26 @@ object HealthPatternAnalyzer {
         val remPct = if (asleepMin > 0) ((sleep.remMinutes * 100.0) / asleepMin).roundToInt() else 0
         val sleepDebt = (TARGET_SLEEP_MINUTES - asleepMin).coerceAtLeast(0)
 
-        // 2. HRV vs personal baseline
-        val hrvDeltaPct = if (snapshot.hrvMs > 0.0 && snapshot.hrvBaselineMs > 0.0) {
-            ((snapshot.hrvMs - snapshot.hrvBaselineMs) / snapshot.hrvBaselineMs) * 100.0
+        // 2. HRV vs personal baseline (prefer 30-day archive baseline if snapshot baseline missing)
+        val effectiveHrvBaseline = snapshot.hrvBaselineMs.takeIf { it > 0.0 }
+            ?: longTermSummary?.hrv30dAvgMs
+            ?: 0.0
+        val hrvDeltaPct = if (snapshot.hrvMs > 0.0 && effectiveHrvBaseline > 0.0) {
+            ((snapshot.hrvMs - effectiveHrvBaseline) / effectiveHrvBaseline) * 100.0
         } else {
             0.0
         }
 
-        // 3. Acute-to-Chronic Workload Ratio (last 3 days vs 7-day average)
+        // 3. Acute-to-Chronic Workload Ratio (prefer true 7d/28d archive ACWR, fallback to 3d/7d rolling)
         val loads = snapshot.weeklyCardioLoad.map { it.value }.filter { it > 0.0 }
-        val acwr = if (loads.size >= 4) {
+        val weeklyAcwr = if (loads.size >= 4) {
             val acute = loads.takeLast(3).average()
             val chronic = loads.average().coerceAtLeast(1.0)
             acute / chronic
         } else {
             null
         }
+        val acwr = longTermSummary?.trueAcwr ?: weeklyAcwr
 
         // --- Non-obvious Signal A: Autonomic Decoupling (Sleep duration vs HRV/RHR) ---
         if (asleepMin >= 420 && hrvDeltaPct <= -10.0) {
@@ -233,6 +239,32 @@ object HealthPatternAnalyzer {
             )
         }
 
+        // --- Non-obvious Signal G: Multi-Month Autonomic Trajectory (30d vs 90d Archive HRV) ---
+        if (longTermSummary != null) {
+            val hrv30 = longTermSummary.hrv30dAvgMs
+            val hrv90 = longTermSummary.hrv90dAvgMs
+            if (hrv30 != null && hrv90 != null && hrv90 > 0.0) {
+                val driftPct = ((hrv30 - hrv90) / hrv90) * 100.0
+                if (abs(driftPct) >= 8.0) {
+                    val positive = driftPct > 0.0
+                    signals.add(
+                        PatternSignal(
+                            id = "sig_long_term_hrv_trend",
+                            category = PatternCategory.RECOVERY,
+                            title = if (positive) "Multi-Month Autonomic Expansion" else "Multi-Month Autonomic Drift",
+                            metricEvidence = "30d HRV ${FormatUtils.formatOneDecimal(hrv30)} ms vs 90d ${FormatUtils.formatOneDecimal(hrv90)} ms (${if (positive) "+" else ""}${FormatUtils.formatOneDecimal(driftPct)}%)",
+                            insight = if (positive) {
+                                "Your 30-day HRV baseline has climbed meaningfully above your 90-day norm across ${longTermSummary.totalDaysTracked} archived days — clear aerobic & recovery adaptation."
+                            } else {
+                                "Your 30-day HRV trend sits noticeably below your 90-day baseline across ${longTermSummary.totalDaysTracked} archived days, suggesting cumulative life or training load that warrants a lighter recovery week."
+                            },
+                            severity = if (positive) SignalSeverity.POSITIVE else SignalSeverity.CAUTION
+                        )
+                    )
+                }
+            }
+        }
+
         val nowInstant = Clock.System.now()
         val localNow = nowInstant.toLocalDateTime(kotlinx.datetime.TimeZone.currentSystemDefault())
         val currentHour = localNow.hour
@@ -284,6 +316,7 @@ object HealthPatternAnalyzer {
             snapshot = snapshot,
             insights = insights,
             memory = memory,
+            longTermSummary = longTermSummary,
             dayArchetype = dayArchetype,
             currentTimeLabel = currentTimeLabel,
             dayProgressPct = dayProgressPct,
@@ -319,6 +352,7 @@ object HealthPatternAnalyzer {
         snapshot: DailyHealthSnapshot,
         insights: DerivedInsights,
         memory: AiCoachMemory,
+        longTermSummary: LongTermTrendSummary?,
         dayArchetype: String,
         currentTimeLabel: String,
         dayProgressPct: Int,
@@ -339,6 +373,20 @@ object HealthPatternAnalyzer {
         appendLine("- Autonomics: HRV ${FormatUtils.formatOneDecimal(snapshot.hrvMs)}ms vs baseline ${FormatUtils.formatOneDecimal(snapshot.hrvBaselineMs)}ms (${if (hrvDeltaPct >= 0) "+" else ""}${FormatUtils.formatOneDecimal(hrvDeltaPct)}%), RHR ${snapshot.restingHeartRateBpm} bpm, HR range ${snapshot.minHeartRateBpm}-${snapshot.maxHeartRateBpm}")
         appendLine("- Vitals: SpO2 ${FormatUtils.formatOneDecimal(snapshot.spo2Percent)}%, Resp ${FormatUtils.formatOneDecimal(snapshot.respiratoryRateBrpm)}/min, VO2Max ${FormatUtils.formatOneDecimal(snapshot.vo2Max)}")
         appendLine("- Activity & Load: Steps ${snapshot.steps}/${snapshot.stepGoal} (${FormatUtils.formatOneDecimal(snapshot.distanceKm)}km), Active ${snapshot.activeCaloriesKcal} kcal / ${snapshot.activeMinutes}m, Cardio Load ${insights.cardioLoadToday} (target ${insights.cardioLoadTargetMin}-${insights.cardioLoadTargetMax}, ${insights.cardioLoadStatus}), ACWR=${acwr?.let { FormatUtils.formatOneDecimal(it) } ?: "n/a"}")
+        if (longTermSummary != null) {
+            val parts = buildList {
+                longTermSummary.hrv30dAvgMs?.let { add("30d HRV ${FormatUtils.formatOneDecimal(it)}ms") }
+                longTermSummary.hrv90dAvgMs?.let { add("90d HRV ${FormatUtils.formatOneDecimal(it)}ms") }
+                longTermSummary.rhr30dAvgBpm?.let { add("30d RHR ${it.roundToInt()}bpm") }
+                longTermSummary.sleep30dAvgMinutes?.let { add("30d Sleep ${FormatUtils.formatDurationMinutes(it)}") }
+                longTermSummary.sleepAllTimeAvgMinutes?.let { add("All-Time Sleep ${FormatUtils.formatDurationMinutes(it)}") }
+                longTermSummary.steps30dAvg?.let { add("30d Steps ${FormatUtils.formatIntWithCommas(it)}/d") }
+                longTermSummary.trueAcwr?.let { add("True 7d/28d ACWR ${FormatUtils.formatOneDecimal(it)}") }
+            }
+            if (parts.isNotEmpty()) {
+                appendLine("- Long-Term Archive (${longTermSummary.totalDaysTracked}d, ${longTermSummary.spanLabel}): ${parts.joinToString(" | ")}")
+            }
+        }
         if (snapshot.recentWorkouts.isNotEmpty()) {
             val workoutsText = snapshot.recentWorkouts.take(3).joinToString("; ") { w ->
                 "${w.title} (${w.startLabel}, ${w.durationMinutes}m, ${w.caloriesKcal}kcal${w.avgHeartRateBpm?.let { ", avgHR $it" } ?: ""}, load ${w.trainingLoad})"

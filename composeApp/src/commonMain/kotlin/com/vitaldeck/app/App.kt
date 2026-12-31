@@ -71,6 +71,7 @@ fun VitalDeckApp() {
     val uiState by stateHolder.uiState.collectAsState()
     val gadgetbridgeStatus by stateHolder.gadgetbridgeStatus.collectAsState()
     val aiEngineStatus by stateHolder.aiEngineStatus.collectAsState()
+    val historySyncStatus by stateHolder.historySyncStatus.collectAsState()
     val resumeTick by AppForegroundNotifier.resumeCounter.collectAsState()
 
     // Silently refresh live telemetry whenever returning to foreground so tiles & Day view stay up-to-date.
@@ -190,6 +191,8 @@ fun VitalDeckApp() {
                             isLoading = uiState.isHistoryLoading,
                             recentSleepSessions = uiState.snapshot.sleepSummary.recentSessions,
                             hasFullHistoryAccess = uiState.hasFullHistoryAccess,
+                            hasBackgroundSyncAccess = uiState.hasBackgroundSyncAccess,
+                            historySyncStatus = historySyncStatus,
                             onRequestFullHistory = stateHolder::requestFullHistoryPermission,
                             onBack = stateHolder::closeMetricDetail,
                             onSelectRange = stateHolder::selectHistoryRange,
@@ -280,6 +283,8 @@ fun VitalDeckApp() {
                         platform = services.healthDataSource.platform,
                         permissionState = uiState.permissionState,
                         hasFullHistoryAccess = uiState.hasFullHistoryAccess,
+                        hasBackgroundSyncAccess = uiState.hasBackgroundSyncAccess,
+                        historySyncStatus = historySyncStatus,
                         onClose = { popSheet() },
                         onApplyPreset = stateHolder::applyVisualPreset,
                         onSelectThemeMode = stateHolder::setThemeMode,
@@ -287,6 +292,7 @@ fun VitalDeckApp() {
                         onToggleDemoMode = stateHolder::setDemoModeEnabled,
                         onRequestHealthPermissions = stateHolder::requestHealthPermissions,
                         onRequestFullHistory = stateHolder::requestFullHistoryPermission,
+                        onSyncHistoryNow = { force -> stateHolder.triggerManualHistorySync(force) },
                         onOpenPlatformHealthSettings = stateHolder::openPlatformHealthSettings,
                         onReopenOnboarding = {
                             sheetStack = emptyList()

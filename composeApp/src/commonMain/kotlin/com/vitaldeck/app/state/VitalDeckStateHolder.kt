@@ -27,6 +27,9 @@ import com.vitaldeck.app.domain.model.GadgetbridgeStatus
 import com.vitaldeck.app.domain.model.HealthPatternReport
 import com.vitaldeck.app.domain.model.HealthPermissionState
 import com.vitaldeck.app.domain.model.HistoryRange
+import com.vitaldeck.app.domain.model.HistorySyncState
+import com.vitaldeck.app.domain.model.HistorySyncStatus
+import com.vitaldeck.app.domain.model.LongTermTrendSummary
 import com.vitaldeck.app.domain.model.MetricHistoryData
 import com.vitaldeck.app.domain.model.TabIcon
 import com.vitaldeck.app.domain.model.ThemeMode
@@ -51,6 +54,7 @@ data class VitalDeckUiState(
     val snapshot: DailyHealthSnapshot,
     val insights: DerivedInsights,
     val patternReport: HealthPatternReport,
+    val longTermSummary: LongTermTrendSummary? = null,
     val aiBrief: AiCoachBrief? = null,
     val aiMemory: AiCoachMemory = AiCoachMemory(),
     val aiChatMessages: List<AiChatMessage> = emptyList(),
@@ -58,6 +62,7 @@ data class VitalDeckUiState(
     val isAiChatStreaming: Boolean = false,
     val permissionState: HealthPermissionState = HealthPermissionState.NOT_GRANTED,
     val hasFullHistoryAccess: Boolean = true,
+    val hasBackgroundSyncAccess: Boolean = true,
     val isRefreshing: Boolean = false,
     val isEditMode: Boolean = false,
     val statusMessage: String? = null,
@@ -83,8 +88,8 @@ data class VitalDeckUiState(
 
 /**
  * Central multiplatform state manager for onboarding, opt-in Demo Mode, instant cached live data,
- * multi-tab backstack navigation, Health Connect / HealthKit telemetry, Gadgetbridge sync,
- * and on-device AICore Gemini Nano 4 Fast coaching.
+ * multi-tab backstack navigation, Health Connect / HealthKit telemetry, background history archive sync,
+ * wearable companion sync, and on-device AICore Gemini Nano 4 Fast coaching.
  */
 class VitalDeckStateHolder(
     private val healthDataSource: HealthDataSource,
@@ -94,6 +99,7 @@ class VitalDeckStateHolder(
     private val scope: CoroutineScope
 ) {
     private var refreshCounter = 0
+    private var autoHistorySyncTriggered = false
     private var historyJob: Job? = null
     private var aiBriefJob: Job? = null
     private var aiChatJob: Job? = null
@@ -101,6 +107,7 @@ class VitalDeckStateHolder(
 
     val gadgetbridgeStatus: StateFlow<GadgetbridgeStatus> = gadgetbridgeController.status
     val aiEngineStatus: StateFlow<AiEngineStatus> = aiCoachEngine.status
+    val historySyncStatus: StateFlow<HistorySyncStatus> = healthDataSource.historySyncStatus
 
     private val _uiState: MutableStateFlow<VitalDeckUiState>
     val uiState: StateFlow<VitalDeckUiState>
@@ -173,6 +180,43 @@ class VitalDeckStateHolder(
             refreshHealthData(showStatusBanner = false)
         }
 
+        // Observe background history archive sync completion to refresh cached charts & AI long-term baselines
+        scope.launch {
+            var lastSyncStamp: Long? = null
+            historySyncStatus.collect { status ->
+                if (status.state == HistorySyncState.SYNCED &&
+                    status.lastSyncedEpochMillis != null &&
+                    status.lastSyncedEpochMillis != lastSyncStamp
+                ) {
+                    lastSyncStamp = status.lastSyncedEpochMillis
+                    historyCache.clear()
+                    val summary = healthDataSource.getLongTermTrendSummary()
+                    _uiState.update { current ->
+                        val updatedReport = HealthPatternAnalyzer.analyze(
+                            snapshot = current.snapshot,
+                            insights = current.insights,
+                            memory = current.aiMemory,
+                            longTermSummary = summary
+                        )
+                        current.copy(
+                            longTermSummary = summary,
+                            patternReport = updatedReport
+                        )
+                    }
+                    val activeMetric = _uiState.value.selectedMetric
+                    val activeRange = _uiState.value.historyRange
+                    if (activeMetric != null && activeRange != HistoryRange.DAY && !_uiState.value.config.demoModeEnabled) {
+                        loadMetricHistory(
+                            metric = activeMetric,
+                            range = activeRange,
+                            offset = _uiState.value.historyOffset,
+                            showSpinner = false
+                        )
+                    }
+                }
+            }
+        }
+
         // Probe Android AICore for Gemini Nano 4 Fast in background
         scope.launch {
             aiCoachEngine.checkAvailability()
@@ -213,12 +257,16 @@ class VitalDeckStateHolder(
                 _uiState.update { it.copy(onboardingOpenedFromSettings = false) }
             }
             val hasFullHistory = if (connected) healthDataSource.hasFullHistoryAccess() else true
+            val hasBgSync = if (connected) healthDataSource.hasBackgroundSyncAccess() else true
             _uiState.update {
                 it.copy(
                     permissionState = newState,
                     hasFullHistoryAccess = hasFullHistory,
+                    hasBackgroundSyncAccess = hasBgSync,
                     statusMessage = when (newState) {
-                        HealthPermissionState.GRANTED -> if (hasFullHistory) {
+                        HealthPermissionState.GRANTED -> if (hasFullHistory && hasBgSync) {
+                            "Connected to ${healthDataSource.platform.displayName} — importing history in background"
+                        } else if (hasFullHistory) {
                             "Connected to ${healthDataSource.platform.displayName} (full history)"
                         } else {
                             "Connected to ${healthDataSource.platform.displayName}"
@@ -232,6 +280,9 @@ class VitalDeckStateHolder(
             }
             if (connected) {
                 historyCache.clear()
+                autoHistorySyncTriggered = true
+                healthDataSource.schedulePeriodicBackgroundSync()
+                healthDataSource.triggerBackgroundHistoryImport(forceFullRescan = false)
                 refreshHealthData(showStatusBanner = false)
             }
         }
@@ -241,15 +292,17 @@ class VitalDeckStateHolder(
         scope.launch {
             val granted = healthDataSource.requestFullHistoryPermission()
             val perm = healthDataSource.getPermissionState()
+            val hasBgSync = healthDataSource.hasBackgroundSyncAccess()
             historyCache.clear()
             _uiState.update {
                 it.copy(
                     permissionState = perm,
                     hasFullHistoryAccess = granted,
-                    statusMessage = if (granted) {
-                        "Full multi-year ${healthDataSource.platform.displayName} history unlocked"
-                    } else {
-                        "Allow 'Read past data' in ${healthDataSource.platform.displayName} for history beyond 30 days"
+                    hasBackgroundSyncAccess = hasBgSync,
+                    statusMessage = when {
+                        granted && hasBgSync -> "Full history & background sync unlocked — importing archive now"
+                        granted -> "Full multi-year ${healthDataSource.platform.displayName} history unlocked"
+                        else -> "Allow 'Read past data' & background read in ${healthDataSource.platform.displayName}"
                     }
                 )
             }
@@ -263,6 +316,21 @@ class VitalDeckStateHolder(
                     showSpinner = true
                 )
             }
+        }
+    }
+
+    fun triggerManualHistorySync(forceFullRescan: Boolean = false) {
+        if (_uiState.value.config.demoModeEnabled) return
+        healthDataSource.schedulePeriodicBackgroundSync()
+        healthDataSource.triggerBackgroundHistoryImport(forceFullRescan = forceFullRescan)
+        _uiState.update {
+            it.copy(
+                statusMessage = if (forceFullRescan) {
+                    "Re-importing full Health Connect history in the background..."
+                } else {
+                    "Syncing latest Health Connect changes in the background..."
+                }
+            )
         }
     }
 
@@ -317,16 +385,21 @@ class VitalDeckStateHolder(
             }
             refreshCounter++
             val perm = healthDataSource.getPermissionState()
-            val fullHistory = if (perm == HealthPermissionState.GRANTED || perm == HealthPermissionState.PARTIAL) {
-                healthDataSource.hasFullHistoryAccess()
-            } else {
-                true
+            val connected = perm == HealthPermissionState.GRANTED || perm == HealthPermissionState.PARTIAL
+            val fullHistory = if (connected) healthDataSource.hasFullHistoryAccess() else true
+            val bgSync = if (connected) healthDataSource.hasBackgroundSyncAccess() else true
+
+            // Automatically schedule periodic 6h delta sync + run initial background backfill once per session
+            if (connected && !_uiState.value.config.demoModeEnabled && !autoHistorySyncTriggered) {
+                autoHistorySyncTriggered = true
+                healthDataSource.schedulePeriodicBackgroundSync()
+                healthDataSource.triggerBackgroundHistoryImport(forceFullRescan = false)
             }
 
             val finalSnapshot = if (_uiState.value.config.demoModeEnabled) {
                 SampleHealthDataProvider.createDemoSnapshot(healthDataSource.platform, refreshCounter)
             } else {
-                val live = if (perm == HealthPermissionState.GRANTED || perm == HealthPermissionState.PARTIAL) {
+                val live = if (connected) {
                     healthDataSource.readTodaySnapshot()
                 } else {
                     null
@@ -342,10 +415,16 @@ class VitalDeckStateHolder(
                 }
             }
 
+            val longTermSummary = if (_uiState.value.config.demoModeEnabled || !connected) {
+                null
+            } else {
+                healthDataSource.getLongTermTrendSummary()
+            }
+
             val message = if (showStatusBanner) {
                 when {
                     _uiState.value.config.demoModeEnabled -> "Demo Mode active — showing sample telemetry"
-                    perm != HealthPermissionState.GRANTED && perm != HealthPermissionState.PARTIAL ->
+                    !connected ->
                         "Connect ${healthDataSource.platform.displayName} to sync live metrics"
                     else -> "Synced latest data from ${healthDataSource.platform.displayName}"
                 }
@@ -358,7 +437,8 @@ class VitalDeckStateHolder(
             val computedReport = HealthPatternAnalyzer.analyze(
                 snapshot = finalSnapshot,
                 insights = computedInsights,
-                memory = currentMemory
+                memory = currentMemory,
+                longTermSummary = longTermSummary
             )
             val updatedBrief = if (!finalSnapshot.hasAnyTelemetry()) {
                 null
@@ -391,6 +471,8 @@ class VitalDeckStateHolder(
                 current.copy(
                     permissionState = perm,
                     hasFullHistoryAccess = fullHistory,
+                    hasBackgroundSyncAccess = bgSync,
+                    longTermSummary = longTermSummary,
                     snapshot = finalSnapshot,
                     insights = computedInsights,
                     patternReport = computedReport,
@@ -1050,7 +1132,8 @@ class VitalDeckStateHolder(
         val report = HealthPatternAnalyzer.analyze(
             snapshot = current.snapshot,
             insights = current.insights,
-            memory = current.aiMemory
+            memory = current.aiMemory,
+            longTermSummary = current.longTermSummary
         )
         val engineLabel = aiCoachEngine.status.value.activeModelLabel
         val fallbackSeed = HealthPatternAnalyzer.buildFallbackBrief(
@@ -1132,7 +1215,8 @@ class VitalDeckStateHolder(
         val updatedReport = HealthPatternAnalyzer.analyze(
             snapshot = _uiState.value.snapshot,
             insights = _uiState.value.insights,
-            memory = updatedMemory
+            memory = updatedMemory,
+            longTermSummary = _uiState.value.longTermSummary
         )
 
         val priorHistory = _uiState.value.aiChatMessages
@@ -1255,7 +1339,8 @@ class VitalDeckStateHolder(
         val report = HealthPatternAnalyzer.analyze(
             snapshot = _uiState.value.snapshot,
             insights = _uiState.value.insights,
-            memory = updated
+            memory = updated,
+            longTermSummary = _uiState.value.longTermSummary
         )
         _uiState.update { it.copy(aiMemory = updated, patternReport = report) }
     }

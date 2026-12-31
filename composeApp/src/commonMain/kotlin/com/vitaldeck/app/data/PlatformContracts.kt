@@ -15,17 +15,26 @@ import com.vitaldeck.app.domain.model.HealthPatternReport
 import com.vitaldeck.app.domain.model.HealthPermissionState
 import com.vitaldeck.app.domain.model.HealthPlatform
 import com.vitaldeck.app.domain.model.HistoryRange
+import com.vitaldeck.app.domain.model.HistorySyncStatus
+import com.vitaldeck.app.domain.model.LongTermTrendSummary
 import com.vitaldeck.app.domain.model.MetricHistoryData
 import com.vitaldeck.app.domain.model.WidgetType
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 interface HealthDataSource {
     val platform: HealthPlatform
+    val historySyncStatus: StateFlow<HistorySyncStatus>
+        get() = MutableStateFlow(HistorySyncStatus())
     suspend fun getPermissionState(): HealthPermissionState
     suspend fun requestPermissions(): HealthPermissionState
     suspend fun hasFullHistoryAccess(): Boolean = true
+    suspend fun hasBackgroundSyncAccess(): Boolean = true
     suspend fun requestFullHistoryPermission(): Boolean = true
+    fun triggerBackgroundHistoryImport(forceFullRescan: Boolean = false) = Unit
+    fun schedulePeriodicBackgroundSync() = Unit
+    suspend fun getLongTermTrendSummary(): LongTermTrendSummary? = null
     suspend fun readTodaySnapshot(): DailyHealthSnapshot?
     suspend fun readMetricHistory(
         metric: WidgetType,

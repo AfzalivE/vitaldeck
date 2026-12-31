@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -42,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vitaldeck.app.domain.model.HistoryRange
+import com.vitaldeck.app.domain.model.HistorySyncStatus
 import com.vitaldeck.app.domain.model.MetricHistoryData
 import com.vitaldeck.app.domain.model.SleepSessionDetail
 import com.vitaldeck.app.domain.model.WidgetType
@@ -62,6 +64,8 @@ fun MetricDetailScreen(
     isLoading: Boolean,
     recentSleepSessions: List<SleepSessionDetail> = emptyList(),
     hasFullHistoryAccess: Boolean = true,
+    hasBackgroundSyncAccess: Boolean = true,
+    historySyncStatus: HistorySyncStatus = HistorySyncStatus(),
     onRequestFullHistory: () -> Unit = {},
     onBack: () -> Unit,
     onSelectRange: (HistoryRange) -> Unit,
@@ -184,8 +188,66 @@ fun MetricDetailScreen(
             }
         }
 
-        // 1-tap Full History (>30 days) unlock prompt when Health Connect history permission hasn't been granted yet
-        if (!isDemoMode && !hasFullHistoryAccess) {
+        // Non-blocking background history archive progress indicator
+        if (!isDemoMode && historySyncStatus.isBusy) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = tokens.cardElevated
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = historySyncStatus.statusDetail.ifBlank { "Importing history in background..." },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "${historySyncStatus.progressPercent}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accent,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { (historySyncStatus.progressPercent / 100f).coerceIn(0.05f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(999.dp)),
+                        color = accent,
+                        trackColor = accent.copy(alpha = 0.16f)
+                    )
+                }
+            }
+        }
+
+        // 1-tap Full History (>30 days) & Background Sync unlock prompt
+        if (!isDemoMode && (!hasFullHistoryAccess || !hasBackgroundSyncAccess)) {
+            val missingBoth = !hasFullHistoryAccess && !hasBackgroundSyncAccess
+            val promptTitle = when {
+                missingBoth -> "Unlock All-Time & Background Sync"
+                !hasFullHistoryAccess -> "Unlock All-Time History (>30 days)"
+                else -> "Enable Automatic Background Sync"
+            }
+            val promptSub = when {
+                missingBoth -> "Allow past-data & background access so your full history stays cached automatically."
+                !hasFullHistoryAccess -> "Allow Health Connect past-data access to import older months & years."
+                else -> "Allow background read so VitalDeck keeps your local archive synced every 6h."
+            }
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -201,13 +263,13 @@ fun MetricDetailScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Unlock All-Time History (>30 days)",
+                            text = promptTitle,
                             style = MaterialTheme.typography.labelLarge,
                             color = tokens.textPrimary,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Allow Health Connect past-data access to load older months & years.",
+                            text = promptSub,
                             style = MaterialTheme.typography.labelSmall,
                             color = tokens.textSecondary
                         )

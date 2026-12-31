@@ -132,4 +132,88 @@ class HealthPatternAnalyzerTest {
         assertEquals(2, parsedProse.size)
         assertTrue(parsedProse[0].body.contains("+12.1%"))
     }
+
+    @Test
+    fun archiveQueryEngineServesMultiYearRangesAndComputesLongTermBaselines() {
+        val buckets = linkedMapOf<String, com.vitaldeck.app.domain.model.ArchivedDayMetrics>()
+        val today = kotlinx.datetime.LocalDate(2026, 12, 31)
+        // Populate 90 days of realistic 2026 telemetry + 2024 historical year
+        for (i in 0 until 90) {
+            val d = kotlinx.datetime.LocalDate.fromEpochDays(today.toEpochDays() - i)
+            val isRecent30 = i < 30
+            val isRecent7 = i < 7
+            buckets[d.toString()] = com.vitaldeck.app.domain.model.ArchivedDayMetrics(
+                dateIso = d.toString(),
+                steps = if (isRecent7) 14000L else 8000L,
+                activeCaloriesKcal = 520.0,
+                hrAvgBpm = 68.0,
+                hrMinBpm = 48,
+                hrMaxBpm = 142,
+                restingHrBpm = 52,
+                hrvAvgMs = if (isRecent30) 76.0 else 58.0, // +15%+ 30d vs 90d improvement
+                hrvSamples = 4,
+                sleepAsleepMinutes = 450,
+                sleepDeepMinutes = 95,
+                sleepRemMinutes = 100,
+                sleepEfficiencyPct = 92,
+                sleepBedtime = "11:00 PM",
+                sleepWake = "6:45 AM",
+                workoutMinutes = if (isRecent7) 65 else 25,
+                workoutCount = 1,
+                workoutTitles = "Run",
+                sourceApps = mapOf("steps" to "Gadgetbridge", "sleep" to "Gadgetbridge")
+            )
+        }
+        buckets["2024-06-15"] = com.vitaldeck.app.domain.model.ArchivedDayMetrics(
+            dateIso = "2024-06-15",
+            steps = 9500L,
+            sleepAsleepMinutes = 420,
+            sourceApps = mapOf("steps" to "Google Fit")
+        )
+
+        val archive = com.vitaldeck.app.domain.model.HealthHistoryArchive(
+            lastFullImportEpochMillis = 1700000000000L,
+            earliestDateIso = "2024-06-15",
+            latestDateIso = "2026-12-31",
+            dailyBuckets = buckets
+        )
+
+        val week = com.vitaldeck.app.domain.HistoryArchiveQueryEngine.queryHistory(
+            archive = archive,
+            metric = WidgetType.STEPS_CARD,
+            range = HistoryRange.WEEK,
+            periodOffset = 0,
+            todayIso = "2026-12-31"
+        )
+        assertNotNull(week)
+        assertEquals(7, week.entries.size)
+        assertEquals(98000.0, week.primaryNumericValue)
+
+        val allTime = com.vitaldeck.app.domain.HistoryArchiveQueryEngine.queryHistory(
+            archive = archive,
+            metric = WidgetType.STEPS_CARD,
+            range = HistoryRange.ALL,
+            periodOffset = 0,
+            todayIso = "2026-12-31"
+        )
+        assertNotNull(allTime)
+        assertTrue(allTime.periodTitle.contains("2024"))
+        assertTrue(allTime.periodTitle.contains("2026"))
+
+        val summary = com.vitaldeck.app.domain.HistoryArchiveQueryEngine.computeLongTermSummary(
+            archive = archive,
+            todayIso = "2026-12-31"
+        )
+        assertNotNull(summary)
+        assertEquals(91, summary.totalDaysTracked)
+        assertNotNull(summary.trueAcwr)
+        assertTrue((summary.trueAcwr ?: 0.0) > 1.2)
+
+        // Verify HealthPatternAnalyzer picks up true 28d ACWR + Signal G (30d vs 90d HRV expansion)
+        val snap = SampleHealthDataProvider.createDemoSnapshot(HealthPlatform.ANDROID_HEALTH_CONNECT)
+        val insights = HealthInsightsEngine.compute(snap)
+        val report = HealthPatternAnalyzer.analyze(snap, insights, AiCoachMemory(), longTermSummary = summary)
+        assertTrue(report.signals.any { it.id == "sig_long_term_hrv_trend" })
+        assertTrue(report.promptContextDigest.contains("Long-Term Archive"))
+    }
 }

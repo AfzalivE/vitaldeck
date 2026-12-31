@@ -17,8 +17,11 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# Keep WorkManager worker constructor
+# Keep WorkManager worker constructors
 -keep class com.vitaldeck.app.data.GadgetbridgeSyncWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class com.vitaldeck.app.data.HealthConnectHistorySyncWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
 
